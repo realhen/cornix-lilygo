@@ -218,6 +218,10 @@ fn change(m: u8, corrupt: bool) -> u8 {
 }
 
 fn set_profile(mode: u8) -> u8 {
+    profile_with_custom(mode, [15, 30, 0, 6, 20, 3, 1, 11])
+}
+
+fn profile_with_custom(mode: u8, custom: [u8; 8]) -> u8 {
     let mut req = [0; 32];
     let mut status = [0; 32];
     sleep::idle::snapshot(&mut status, 0);
@@ -227,7 +231,7 @@ fn set_profile(mode: u8) -> u8 {
     req[12] = mode;
     // Custom profile exercises the earlier balanced settings.
     if mode == 2 {
-        req[16..24].copy_from_slice(&[15, 30, 0, 6, 20, 3, 1, 11]);
+        req[16..24].copy_from_slice(&custom);
     }
     let mut c = 0xffffu16;
     for &v in &req[10..24] {
@@ -334,6 +338,48 @@ fn main() {
                 .iter()
                 .all(|t| t.submissions == 0)
         );
+    }
+    // Exercise the five-minute 15/50 ms custom profile after a settings reload.
+    if std::env::args().nth(1).as_deref() == Some("--two-speed") {
+        assert_eq!(profile_with_custom(2, [15, 49, 0, 3, 50, 99, 0, 11]), 0);
+        let saved = storage::FLASH.lock().unwrap().0.clone();
+        embassy_futures::block_on(sleep::idle::load());
+        report_activity();
+        advance(0);
+        for _ in 0..3 {
+            assert_eq!(settings(), (5, 300, 0));
+            advance(299_999);
+            assert!(!state::current_sleep_state());
+            advance(1);
+            assert_eq!(settings(), (5, 0, 1));
+            for half in [&left, &right] {
+                half.complete(0, true);
+            }
+            advance(1);
+            for (id, half) in [&left, &right].into_iter().enumerate() {
+                expect(id, Phase::Confirmed, 40);
+                assert_eq!(half.params().peripheral_latency, 99);
+                assert_eq!(half.params().supervision_timeout.as_secs(), 11);
+            }
+            report_activity();
+            advance(1);
+            for half in [&left, &right] {
+                half.complete(0, true);
+            }
+            advance(1);
+            for (id, half) in [&left, &right].into_iter().enumerate() {
+                expect(id, Phase::Confirmed, 12);
+                assert_eq!(half.params().peripheral_latency, 49);
+                assert_eq!(half.params().supervision_timeout.as_secs(), 3);
+            }
+            assert_eq!(storage::FLASH.lock().unwrap().0, saved);
+            report_activity();
+            advance(0);
+        }
+        println!(
+            "PASS two links, 3 cycles of 15 ms awake, 50 ms after five minutes, 15 ms on wake"
+        );
+        return;
     }
     storage::FLASH.lock().unwrap().0 = Some(vec![b'S', 1, 7, !7u8]);
     embassy_futures::block_on(sleep::idle::load());

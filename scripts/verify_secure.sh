@@ -8,6 +8,7 @@ host="$PWD/target/secure-host"
 cargo +stable test --locked --target-dir "$host"
 cargo +stable test --locked --target-dir "$host" --manifest-path tests/usb_writer/Cargo.toml
 cargo +stable run --locked --target-dir "$host" --manifest-path tests/sleep_wake/Cargo.toml
+"$host/debug/sleep-wake" --two-speed
 node web/check_timer.mjs "$host/debug/sleep-wake"
 python3 -m unittest discover -s tests -p '*_test.py'
 python3 scripts/test_cornix_bonds.py

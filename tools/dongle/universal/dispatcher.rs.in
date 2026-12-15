@@ -1,0 +1,166 @@
+    use crate::cornix_commissioning::{close, open, seconds_left};
+    use super::selection::{pair, Binding};
+    use super::security::{self, load_binding, save_binding};
+    let mut linked = [false; 2];
+    let mut central = stack.central();
+    wait_for_stack_started().await;
+    stack.lock_provisioned_bonds();
+    if security::root().is_none() {
+        core::future::pending::<()>().await;
+    }
+
+    let mut excluded = None;
+    let mut binding = match load_binding().await {
+        Ok(Some(saved)) => Some(saved),
+        Ok(None) if save_binding(Binding::Empty).await => {
+            open();
+            Some(Binding::Empty)
+        }
+        _ => None, // Read or validation failure. Only a deliberate hold may recover.
+    };
+    let mut loaded = None;
+    loop {
+        while let Ok(id) = ended.try_receive() {
+            linked[id] = false;
+        }
+        if RESET.swap(false, core::sync::atomic::Ordering::AcqRel) {
+            WAKE.reset();
+            close();
+            for id in 0..2 {
+                if linked[id] { STOP[id].signal(()); }
+            }
+            // The manager releases all held keys before acknowledging termination.
+            while linked.contains(&true) {
+                linked[ended.receive().await] = false;
+            }
+            while !stack.clear_disconnected_split_pair() {
+                Timer::after_millis(25).await;
+            }
+            loaded = None;
+            excluded = match binding { Some(Binding::Saved(a)) => Some(a), _ => None };
+            binding = None;
+            bench::ENROLLED.store(0, BENCH_ORDER);
+            if save_binding(Binding::Empty).await {
+                binding = Some(Binding::Empty);
+                open();
+            }
+            continue;
+        }
+        let Some(state) = binding else {
+            WAKE.wait().await;
+            continue;
+        };
+        let incoming = match state {
+            Binding::Saved(left) => {
+                bench::ENROLLED.store(3, BENCH_ORDER);
+                left
+            }
+            Binding::Empty => {
+                if seconds_left() == 0 {
+                    if loaded.is_some() && !stack.clear_disconnected_split_pair() {
+                        Timer::after_millis(25).await;
+                        continue;
+                    }
+                    loaded = None;
+                    WAKE.wait().await;
+                    continue;
+                }
+                PERIPHERAL_FOUND.reset();
+                let Ok(scan) = with_timeout(Duration::from_secs(1),
+                    start_scan(stack, SPLIT_CENTRAL_SCAN_WINDOW, &[])).await else { continue };
+                let event = select3(PERIPHERAL_FOUND.wait(), WAKE.wait(), Timer::after_secs(1)).await;
+                scan.stop().await;
+                let Either3::First((id,addr)) = event else { continue };
+                let addr = addr.into_inner();
+                if id != security::advert_id(addr[0]&1) || !state.accepts(addr, seconds_left()!=0, excluded) {
+                    continue;
+                }
+                addr
+            }
+        };
+        let Some(peers) = pair(incoming) else { continue };
+        if peers.contains(&crate::cornix_commissioning::RECEIVER) { continue; }
+        if loaded != Some(peers[0]) {
+            if linked.contains(&true) || !security::install_pair(stack, peers) {
+                Timer::after_millis(50).await;
+                continue;
+            }
+            loaded = Some(peers[0]);
+        }
+        let targets: heapless::Vec<Address,2> = peers.iter().enumerate()
+            .filter(|(id,_)| !linked[*id] && bench::available(*id))
+            .map(|(_,addr)| Address::random(*addr)).collect();
+        if targets.is_empty() {
+            if linked == [true,true] {
+                select(ended.ready_to_receive(),WAKE.wait()).await;
+            } else {
+                select3(ended.ready_to_receive(),WAKE.wait(),Timer::after_millis(125)).await;
+            }
+            continue;
+        }
+        let config = ConnectConfig {
+            connect_params: cornix_request(crate::sleep::idle::startup()),
+            scan_config: ScanConfig { filter_accept_list: &targets, ..scan_config(SPLIT_CENTRAL_SCAN_WINDOW) },
+        };
+        bench::SCANS.fetch_add(1, BENCH_ORDER);
+        let attempt = with_timeout(Duration::from_secs(2),connect(&mut central,&config));
+        let Either::First(Ok(Ok(conn))) = select(attempt,WAKE.wait()).await else {
+            Timer::after_millis(100).await;
+            continue;
+        };
+        let Some(id) = peers.iter().position(|p| Address::random(*p)==conn.peer_address()) else {
+            conn.disconnect();
+            continue;
+        };
+        if linked[id] || !bench::available(id) || RESET.load(BENCH_ORDER)
+            || !state.accepts(peers[id],seconds_left()!=0,excluded) {
+            conn.disconnect();
+            continue;
+        }
+        bench::change(id, |link| link.enter(Stage::Radio));
+        bench::LINKS.fetch_or(1 << id, BENCH_ORDER);
+        bench::change(id, |link| link.enter(Stage::Securing));
+        let verified = select(security::secure_central(stack, &conn, peers[id]), WAKE.wait()).await;
+        if !matches!(verified,Either::First(Ok(()))) || RESET.load(BENCH_ORDER)
+            || !state.accepts(peers[id],seconds_left()!=0,excluded) {
+            bench::stop(id,1);
+            conn.disconnect();
+            continue;
+        }
+        // Only authenticated input can select a pair. Commit before any GATT delivery.
+        if state == Binding::Empty {
+            let saved = Binding::Saved(peers[0]);
+            close();
+            if !save_binding(saved).await {
+                binding = None;
+                bench::stop(id,7);
+                conn.disconnect();
+                continue;
+            }
+            binding = Some(saved);
+            bench::ENROLLED.store(3, BENCH_ORDER);
+        }
+        if RESET.load(BENCH_ORDER) || !security::authorized(&conn) {
+            bench::stop(id,1);
+            conn.disconnect();
+            continue;
+        }
+        STOP[id].reset();
+        linked[id] = true;
+        conns[id].send(conn).await;
+    }
+}
+
+#[cfg(feature = "split_usb_receiver")]
+static RESET: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[cfg(feature = "split_usb_receiver")]
+static WAKE: Signal<crate::RawMutex, ()> = Signal::new();
+#[cfg(feature = "split_usb_receiver")]
+static STOP: [Signal<crate::RawMutex, ()>; 2] = [const { Signal::new() }; 2];
+
+#[cfg(feature = "split_usb_receiver")]
+pub fn forget_keyboard() {
+    RESET.store(true,core::sync::atomic::Ordering::Release);
+    for stop in &STOP { stop.signal(()); }
+    WAKE.signal(());
+}

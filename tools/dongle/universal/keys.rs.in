@@ -1,0 +1,61 @@
+// The offline builder and receiver derive the same 128-bit key per static peer.
+// The owner seed stays off-device. A half only receives its own derived key.
+pub(super) fn root() -> Option<[u8;32]> {
+    // The blank bytes are populated after linking.
+    let rec = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(ROOT_SLOT.record)) };
+    let key: [u8;32] = rec[4..].try_into().ok()?;
+    (rec[..4]==*b"KBD2" && key != [0;32] && key != [255;32]).then_some(key)
+}
+
+pub(super) fn advert_id(side: u8) -> u8 {
+    0x80 | ((RECEIVER[0] & 0x3f) << 1) | side
+}
+
+fn derive(peer: [u8;6]) -> Option<LongTermKey> {
+    use hmac::{Hmac, KeyInit, Mac};
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&root()?).ok()?;
+    mac.update(b"split-ltk-v2");
+    mac.update(&peer);
+    Some(LongTermKey::from_le_bytes(mac.finalize().into_bytes()[..16].try_into().ok()?))
+}
+
+pub(super) fn install_pair<C: Controller,P: PacketPool>(stack: &Stack<'_,C,P>, p: [[u8;6];2]) -> bool {
+    let (Some(left),Some(right))=(derive(p[0]),derive(p[1])) else { return false };
+    if left==right || !stack.clear_disconnected_split_pair() { return false; }
+    stack.install_disconnected_split_pair([bond(p[0],left),bond(p[1],right)])
+}
+
+use super::selection::Binding;
+const BINDING_SLOT: u8 = 0xe4;
+
+pub(super) async fn load_binding() -> Result<Option<Binding>,()> {
+    use crate::storage::{read, schema::{StorageKey,StorageValue}};
+    match read(StorageKey::UserData(BINDING_SLOT)).await? {
+        Some(StorageValue::UserData(raw)) => Binding::decode(&raw).map(Some),
+        None => Ok(None),
+        _ => Err(()),
+    }
+}
+
+pub(super) async fn save_binding(value: Binding) -> bool {
+    crate::storage::store_user_data_checked(BINDING_SLOT,&value.encode()).await.is_ok()
+        && load_binding().await==Ok(Some(value))
+}
+
+pub(super) async fn secure_central<C: Controller, P: PacketPool>(
+    stack: &Stack<'_, C, P>,
+    conn: &Connection<'_, P>,
+    addr: [u8;6],
+) -> Result<(),u8> {
+    use bt_hci::cmd::le::LeEnableEncryption;
+    let peer = Address::random(addr);
+    let key = derive(addr).ok_or(1u8)?;
+    if conn.peer_address()!=peer || conn.peer_identity()!=peer.into() || !conn.is_bonded_peer() {
+        return Err(1);
+    }
+    let verified = with_timeout(Duration::from_secs(5), async {
+        let cmd = LeEnableEncryption::new(conn.handle(), [0; 8], 0, key.to_le_bytes());
+        stack.async_command(cmd).await.is_ok() && proof(conn, peer).await
+    }).await;
+    if matches!(verified,Ok(true)) && authorized(conn) { Ok(()) } else { Err(1) }
+}
