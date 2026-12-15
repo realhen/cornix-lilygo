@@ -485,19 +485,26 @@ fn main() {
         } else if cycle == 1 {
             // Never issue overlapping requests while a quiet peer takes time to listen.
             left.complete(0, true);
-            for _ in 0..5 {
-                advance(6000);
+            for _ in 0..120 {
+                advance(250);
             }
             expect(0, Phase::Confirmed, 12);
             expect(1, Phase::Pending, 16);
             right.complete(0, true);
         } else {
             left.complete(0, true);
+            // Suppress just the event. The HCI cache still changes. Confirm
+            // on the first local check with no duplicate request or error.
+            let before = bench::RESULTS.lock().unwrap()[1];
             right.complete(0, false);
-            advance(1);
+            advance(249);
             expect(1, Phase::Pending, 16);
-            advance(6000);
-            assert_eq!(bench::RESULTS.lock().unwrap()[1].last_error, 0xfd);
+            advance(1);
+            expect(1, Phase::Confirmed, 12);
+            let after = bench::RESULTS.lock().unwrap()[1];
+            assert_eq!(after.submissions, before.submissions);
+            assert_eq!(after.failures, before.failures);
+            assert_eq!(after.completions, before.completions + 1);
         }
         advance(1);
         for id in 0..2 {
