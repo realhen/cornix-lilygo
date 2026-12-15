@@ -1,6 +1,6 @@
 # Profile sources
 
-The build uses [the public ESP32-S3 receiver and nRF52840 sources](https://github.com/realhen/cornix-lilygo/tree/2c9ab410af17e96a522015128d966f6064acdfdf) and the RMK revision pinned in its preparation script. The [RMK split configuration guide](https://rmk.rs/main/docs/configuration/split_keyboard) covers matrix dimensions and offsets.
+The build uses [the public ESP32-S3 receiver and nRF52840 sources](https://github.com/realhen/esp32-rmk-dongle/tree/2c9ab410af17e96a522015128d966f6064acdfdf) and the RMK revision pinned in its preparation script. The [RMK split configuration guide](https://rmk.rs/main/docs/configuration/split_keyboard) covers matrix dimensions and offsets.
 
 The new pin tables and switch order follow the [ZMK shield definitions at 603bc3c75759ae59ead26d7e772f91157833a2e8](https://github.com/zmkfirmware/zmk/tree/603bc3c75759ae59ead26d7e772f91157833a2e8/app/boards/shields). See [ZMK-LICENSE](ZMK-LICENSE) for attribution. The checks use these as hardware references only. Generated builds run RMK.
 

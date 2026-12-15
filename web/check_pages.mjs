@@ -18,16 +18,16 @@ const offline = guard('esp32-rmk-dongle.html');
 const localFile = 'file:///tmp/esp32-rmk-dongle.html';
 assert(offline(localFile));
 assert(!hosted(localFile));
-for (const project of ['cornix-lilygo', 'esp32-rmk-dongle']) {
-  const base = 'https://realhen.github.io/' + project + '/';
-  assert(hosted(base));
-  assert(hosted(base + 'index.html'));
-  assert(!hosted(base + 'other.html'));
-  assert(!hosted(base, false));
-  assert(!hosted(base, true, true));
-  assert(!hosted('https://example.org/' + project + '/'));
-  assert(!offline(base));
-}
+const base = 'https://realhen.github.io/esp32-rmk-dongle/';
+assert(hosted(base));
+assert(hosted(base + 'index.html'));
+assert(!hosted(base + 'other.html'));
+assert(!hosted(base, false));
+assert(!hosted(base, true, true));
+assert(!hosted('https://example.org/esp32-rmk-dongle/'));
+assert(!offline(base));
+assert(!hosted('https://realhen.github.io/cornix-lilygo/'));
+assert(!hosted('https://realhen.github.io/cornix-lilygo/index.html'));
 assert(!hosted('https://realhen.github.io/'));
 assert(!hosted('https://realhen.github.io/esp32-rmk-dongle-copy/'));
 console.log('WebHID origin and route checks passed for both Pages paths and the offline file.');
