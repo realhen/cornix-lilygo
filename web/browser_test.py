@@ -19,7 +19,7 @@ let config=null, balanced=false,fixed=false,minutes=5,writes=0;
 let response='active',clock=10000,openCount=0,badQuery=false,hidden=false;
 Object.defineProperty(document,'hidden',{get:()=>hidden});
 const fake=Object.assign(new EventTarget(),{
-  vendorId:0x4c4b,productId:0x4643,productName:'Cornix Receiver',
+  vendorId:0x4c4b,productId:0x4643,productName:'ESP32 RMK Dongle',
   collections:[{usagePage:0xff60,usage:0x61}],
   async open(){this.opened=true;openCount++},async close(){this.opened=false},
   async sendReport(id,packet){
@@ -153,7 +153,7 @@ TEST = """<script>
   check(log.join('')==='XTBS'&&session&&!current.trial.last.t&&!current.trial.last.b,'legacy fallback');
   await step('legacy');check(log.join('')==='XTBSX','no repeated unsupported commands');
   await $('connect').onclick();check(!session&&!fake.opened&&blank(),'manual close');
-  fake.productName='Other';await connect('active');check(!session&&openCount===1,'wrong name');fake.productName='Cornix Receiver';
+  fake.productName='Other';await connect('active');check(!session&&openCount===1,'wrong name');fake.productName='ESP32 RMK Dongle';
   fake.collections[0].usage=0;await connect('active');check(!session&&openCount===1,'wrong collection');fake.collections[0].usage=0x61;
   await connect('cancel');check(!session&&openCount===1&&blank(),'cancel');
   for(const mode of ['badID','badPrefix','badStatus','badTiming','badDiag','noAuth','badReady','wrongOrder','busy']){
@@ -194,7 +194,9 @@ TEST = """<script>
   check(out.verification.verified&&out.source==='live'&&!/packet|serial|firmware|vendorId|keyCode/i.test(JSON.stringify(out)),'aggregate report');
   const oldCreate=URL.createObjectURL,oldClick=HTMLAnchorElement.prototype.click;
   let blob,name;URL.createObjectURL=b=>{blob=b;return 'blob:mock'};HTMLAnchorElement.prototype.click=function(){name=this.download};
-  $('export').click();check(name==='esp32-rmk-dongle-live-report.json'&&JSON.parse(await blob.text()).verification.verified,'report download');
+  $('export').click();
+  const savedReport=JSON.parse(await blob.text());
+  check(name==='esp32-rmk-dongle-live-report.json'&&savedReport.format==='esp32-rmk-dongle-report-v1'&&savedReport.verification.verified,'report download');
   URL.createObjectURL=oldCreate;HTMLAnchorElement.prototype.click=oldClick;
   $('resetTrial').click();check(!current.trial.wake&&!current.trial.idle,'restart check');
   await step('sleep');hide(true);
@@ -337,7 +339,7 @@ TEST = """<script>
   uf2.set(new TextEncoder().encode('CNX-LTK-NRF-V01!'),64);
   uf2.set([67,51,88,0],80);crypto.getRandomValues(uf2.subarray(84,116));
   const file=filenames.left,sha256=await hexDigest(uf2);
-  const manifest=new File([JSON.stringify({format:'cornix-release-v1',images:[{role:'left',size:512,sha256,file}]})],'release.json');choose('manifest',manifest);
+  const manifest=new File([JSON.stringify({format:'esp32-rmk-dongle-release-v1',images:[{role:'left',size:512,sha256,file}]})],'release.json');choose('manifest',manifest);
   choose('images',new File([uf2],file));await $('verify').onclick();
   check($('fileResult').textContent.includes('structure match'),'browser preflight '+$('fileResult').textContent);
   check(!$('images').files.length&&!$('manifest').files.length,'release file handles');

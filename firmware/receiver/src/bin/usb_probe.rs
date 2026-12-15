@@ -50,8 +50,8 @@ async fn main(_spawner: Spawner) {
     let mut msos = [];
     let mut control = [0; 64];
     let mut conf = Config::new(0x4c4b, 0x4644); // Private bench identity, not for distribution.
-    conf.manufacturer = Some("Cornix bench");
-    conf.product = Some("Cornix S3 USB Probe");
+    conf.manufacturer = Some("RMK bench");
+    conf.product = Some("ESP32 RMK USB Probe");
     let driver = embassy_usb_device::Driver::new(
         Usb::new_fs(p.USB_FS, p.GPIO20, p.GPIO19),
         &mut ep,

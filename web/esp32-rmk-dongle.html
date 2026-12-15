@@ -659,7 +659,7 @@ $('resetTrial').onclick=()=>{
   if(session&&current)render(session.trial=advance(null,current.trial.last,0));
 };
 function report({source,trial}){
-  return {format:'cornix-monitor-v1',source,units:{interval:'1.25 ms',latency:'events',timeout:'10 ms',ms:'uptime ms'},
+  return {format:'esp32-rmk-dongle-report-v1',source,units:{interval:'1.25 ms',latency:'events',timeout:'10 ms',ms:'uptime ms'},
     sides:['left','right'],status:trial.last.x,timing:trial.last.t,diagnostics:trial.last.b,settings:trial.last.settings,
     verification:source==='live'?{idle:trial.idle,wake:trial.wake,radioTimingVerified:!!trial.wake,
       evidence:wakeEvidence(trial),verified:wakeEvidence(trial)?.inputAndUsb===true}:null};
@@ -758,8 +758,8 @@ $('connect').onclick=async()=>{
     if(!devices.length)return;
     const d=devices[0];
     requireValue(devices.length===1&&d.vendorId===filter.vendorId&&d.productId===filter.productId&&
-      d.productName==='Cornix Receiver'&&d.collections.some(c=>c.usagePage===filter.usagePage&&c.usage===filter.usage)&&!d.opened,
-      'Select only the Cornix Receiver interface.');
+      d.productName==='ESP32 RMK Dongle'&&d.collections.some(c=>c.usagePage===filter.usagePage&&c.usage===filter.usage)&&!d.opened,
+      'Select only the ESP32 RMK Dongle interface.');
     const s={device:d,at:0,generation:0,busy:false};
     session=s;
     clearLive('Connecting');
@@ -771,7 +771,7 @@ $('connect').onclick=async()=>{
     d.addEventListener('inputreport',s.receive);
     $('connect').textContent='Disconnect';
     poll(s);
-  }catch(err){stop(err.name==='NotAllowedError'?'No device selected.':'Cannot open the Cornix Receiver.'+again)}
+  }catch(err){stop(err.name==='NotAllowedError'?'No device selected.':'Cannot open the ESP32 RMK Dongle.'+again)}
   finally{$('connect').disabled=false}
 };
 navigator.hid?.addEventListener('disconnect',e=>{if(session?.device===e.device)stop('Receiver unplugged.')});
@@ -783,11 +783,11 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('pagehide',()=>stop(''));
 // Offline release preflight. No transport, persistence, URL inputs or arbitrary file names.
-const filenames={receiver:'cornix-lilygo-receiver.app.bin',left:'cornix-left.uf2',right:'cornix-right.uf2'};
+const filenames={receiver:'esp32-rmk-dongle.app.bin',left:'cornix-left.uf2',right:'cornix-right.uf2'};
 const appLimit=0x300000,uf2Limit=2*(0x90000-0x1000);
 function manifestEntries(data){
-  requireValue(data?.format==='cornix-release-v1'&&Array.isArray(data.images)&&
-    data.images.length>0&&data.images.length<=3,'Expected a cornix-release-v1 manifest with one to three images.');
+  requireValue(data?.format==='esp32-rmk-dongle-release-v1'&&Array.isArray(data.images)&&
+    data.images.length>0&&data.images.length<=3,'Expected an esp32-rmk-dongle-release-v1 manifest with one to three images.');
   const roles=new Set(),digests=new Set();
   for(const item of data.images){
     requireValue(item&&typeof item.role==='string'&&Object.hasOwn(filenames,item.role)&&
@@ -822,10 +822,10 @@ async function checkApp(bytes){
   const word=i=>view.getUint32(i,true);
   requireValue(bytes.length>=288&&bytes.length<=appLimit&&bytes[0]===0xe9&&bytes[1]>0&&bytes[1]<=16&&
     bytes[2]===2&&bytes[3]===0x4f&&view.getUint16(12,true)===9&&bytes[23]===1&&word(32)===0xabcd5432&&
-    new TextDecoder().decode(bytes.subarray(80,112)).replace(/\0+$/,'')==='cornix-lilygo-receiver',
+    new TextDecoder().decode(bytes.subarray(80,112)).replace(/\0+$/,'')==='esp32-rmk-dongle',
     'Select the ESP32 RMK Dongle receiver app. Merged images and bootloaders are rejected.');
   // usb_probe shares the package descriptor but lacks the receiver's USB product string.
-  const product=new TextEncoder().encode('Cornix Receiver');
+  const product=new TextEncoder().encode('ESP32 RMK Dongle');
   requireValue(bytes.some((b,i)=>b===product[0]&&product.every((c,j)=>bytes[i+j]===c)),
     'Missing the receiver product string. Check for a diagnostic image.');
   const ranges=[];

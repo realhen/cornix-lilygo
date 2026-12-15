@@ -8,7 +8,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('stage', choices=['usb', 'receiver'])
 parser.add_argument('--seconds', type=int, default=30)
 args = parser.parse_args()
-product, pid = ('Cornix S3 USB Probe', 0x4644) if args.stage == 'usb' else ('Cornix Receiver', 0x4643)
+product, pid = ('ESP32 RMK USB Probe', 0x4644) if args.stage == 'usb' else ('ESP32 RMK Dongle', 0x4643)
 
 
 def sample():

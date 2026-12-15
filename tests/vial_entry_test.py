@@ -84,12 +84,12 @@ class Receiver:
 
 class VialEntryTest(unittest.TestCase):
     def run_entry(self, fake):
-        interface = dict(product_string="Cornix Receiver", usage_page=0xff60, usage=0x61, path=b"receiver")
+        interface = dict(product_string="ESP32 RMK Dongle", usage_page=0xff60, usage=0x61, path=b"receiver")
         hid = types.SimpleNamespace(enumerate=lambda *args: [interface], device=lambda: fake)
         mode = "--require-idle" if fake.idle else "--require-active"
         script = str(ROOT / "scripts/check_lilygo_vial.py")
         with patch.dict(sys.modules, {"hid": hid}), \
-             patch("subprocess.check_output",return_value="Cornix Receiver@00123400 "), \
+             patch("subprocess.check_output",return_value="ESP32 RMK Dongle@00123400 "), \
              patch("time.sleep"), patch.object(sys, "argv",[script,"--split","--require-secure",mode]+(["--settings"] if fake.fixed or fake.balanced else [])), \
              contextlib.redirect_stdout(io.StringIO()):
             runpy.run_path(script, run_name="__main__")

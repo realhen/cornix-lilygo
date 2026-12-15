@@ -74,10 +74,10 @@ def screen(left, right):
 both = screen((True,75),(True,92))
 one = screen((True,75),(False,None))
 out = Canvas(1060,377,"#101914")
-out.text(32,24,"CORNIX LP RECEIVER",WHITE,3)
+out.text(32,24,"ESP32 RMK DONGLE",WHITE,3)
 out.text(32,60,"ONE SCREEN / TWO LINK STATES / SIMULATED DATA",DIM,2)
 for x, plate, label in [(32, both, "BOTH HALVES LINKED"),(548,one,"RIGHT HALF OFFLINE")]:
     out.box(x-2, 97, 484, 244, EDGE)
     out.paste(plate,x,99,3)
     out.text(x,351,label,MINT,2)
-out.write_png(Path(__file__).with_name("cornix-lilygo-screen-unified.png"))
+out.write_png(Path(__file__).with_name("esp32-rmk-dongle-screen.png"))

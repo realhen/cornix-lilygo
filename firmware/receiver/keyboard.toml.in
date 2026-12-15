@@ -1,6 +1,6 @@
 [keyboard]
 name = "Cornix LP"
-product_name = "Cornix Receiver"
+product_name = "ESP32 RMK Dongle"
 manufacturer = "Jezail Funder"
 vendor_id = 0x4C4B
 product_id = 0x4643

@@ -1,5 +1,5 @@
 [package]
-name = "cornix-lilygo-receiver"
+name = "esp32-rmk-dongle"
 version = "0.2.0"
 authors = ["Haobo Gu <haobogu@outlook.com>"]
 description = "ESP32 RMK Dongle receiver for the LilyGO T-Dongle S3"
@@ -8,7 +8,7 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [[bin]]
-name = "cornix-lilygo-receiver"
+name = "esp32-rmk-dongle"
 test = false
 bench = false
 

@@ -7,7 +7,7 @@ const code=html.slice(html.indexOf('const filenames='),html.indexOf('let fileRun
 const {verifyRelease,checkUF2,checkApp,hexDigest,manifestEntries}=new Function(
   'requireValue',code+'; return {verifyRelease,checkUF2,checkApp,hexDigest,manifestEntries}'
 )((ok,msg)=>{if(!ok)throw Error(msg)});
-const paths=['dist/secure-templates/receiver/cornix-lilygo-receiver.app.bin','dist/secure-templates/halves/cornix-left.uf2','dist/secure-templates/halves/cornix-right.uf2'];
+const paths=['dist/secure-templates/receiver/esp32-rmk-dongle.app.bin','dist/secure-templates/halves/cornix-left.uf2','dist/secure-templates/halves/cornix-right.uf2'];
 const blanks=paths.map(path=>new Uint8Array(readFileSync(path)));
 // Pipe ephemeral material between test processes only. No private release is loaded or written.
 function fixture(){
@@ -28,7 +28,7 @@ const bytes=fixture();
 const images=await Promise.all(paths.map(async(path,i)=>({
   role:['receiver','left','right'][i],file:path.split('/').at(-1),size:bytes[i].length,sha256:await hexDigest(bytes[i])
 })));
-const pack=items=>new File([JSON.stringify({format:'cornix-release-v1',images:items})],'release.json');
+const pack=items=>new File([JSON.stringify({format:'esp32-rmk-dongle-release-v1',images:items})],'release.json');
 const files=images.map(({file},i)=>new File([bytes[i]],file));
 assert.equal((await verifyRelease(pack(images),files)).length,4);
 for(let i=0;i<3;i++){
@@ -44,7 +44,7 @@ await assert.rejects(verifyRelease(pack([swapped]),[new File([bytes[2]],swapped.
 assert.equal((await verifyRelease(pack(images.slice(0,1)),files.slice(0,1))).length,2);
 const [a,l,r]=images;
 for(const items of [[],[a,a],[a,{...l,sha256:a.sha256}],[{...r,file:l.file}],[{...a,size:0x300001}],[{...a,sha256:'x'}],[{...a,file:'../'+a.file}],[{...l,role:'constructor'}]]){
-  assert.throws(()=>manifestEntries({format:'cornix-release-v1',images:items}));
+  assert.throws(()=>manifestEntries({format:'esp32-rmk-dongle-release-v1',images:items}));
 }
 await assert.rejects(verifyRelease(pack(images),[files[0],files[1],files[1]]),/exactly once/);
 await assert.rejects(verifyRelease(pack([a]),files),/exactly once/);
@@ -59,7 +59,7 @@ for(const i of [0,1,2,3,6,12,23,24,28,32,80,bytes[0].length-33,bytes[0].length-1
   const bad=Uint8Array.from(bytes[0]);bad[i]^=1;
   await assert.rejects(checkApp(bad));
 }
-for(const suffix of ['cornix-lilygo-receiver.inspect.bin','usb_probe.app.bin','cornix-lilygo-receiver.table.bin']){
+for(const suffix of ['esp32-rmk-dongle.inspect.bin','usb_probe.app.bin','esp32-rmk-dongle.table.bin']){
   await assert.rejects(checkApp(new Uint8Array(readFileSync('dist/secure-templates/receiver/'+suffix))));
 }
 await assert.rejects(checkApp(new Uint8Array([...bytes[0],255])));

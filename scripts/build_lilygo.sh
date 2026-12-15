@@ -22,18 +22,18 @@ echo "2a71d69b471e20c2bac7fb469f3c6a807b3ebee780e348e5889db0da849ca363  $boot" |
     exit 1
   }
   cargo "+$toolchain" build --locked --release --bin entry_probe --bin usb_probe
-  cargo "+$toolchain" build --locked --release --bin cornix-lilygo-receiver
+  cargo "+$toolchain" build --locked --release --bin esp32-rmk-dongle
 )
 release=firmware/receiver/target/xtensa-esp32s3-none-elf/release
 python3 scripts/check_startup.py "$release/entry_probe"
-for name in usb_probe cornix-lilygo-receiver; do
+for name in usb_probe esp32-rmk-dongle; do
   table=firmware/receiver/partitions.csv
   merged="$out/$name.inspect.bin"
   "$espflash_bin" save-image -S --chip esp32s3 --merge --skip-padding -f 80mhz -s 16mb -m dio \
     --bootloader "$boot" --partition-table-offset 0x8000 --partition-table "$table" \
     "$release/$name" "$merged"
   python3 scripts/check_startup.py "$release/$name" --merged "$merged"
-  if [[ $name == cornix-lilygo-receiver ]]; then python3 scripts/check_esp_image.py "$merged"; fi
+  if [[ $name == esp32-rmk-dongle ]]; then python3 scripts/check_esp_image.py "$merged"; fi
   python3 - "$merged" "$boot" "$out/$name" <<'PY'
 from pathlib import Path
 import sys
@@ -47,10 +47,14 @@ table = blob[0x8000:0x8c00]
 limit = 0x310000
 if blob[:len(loader)] != loader or len(blob) > limit:
     raise SystemExit('unexpected bootloader or image outside partition')
-if prefix.name == 'cornix-lilygo-receiver':
+if prefix.name == 'esp32-rmk-dongle':
+    app = blob[0x10000:]
+    if app[80:112].rstrip(b'\0') != b'esp32-rmk-dongle' or b'ESP32 RMK Dongle' not in app:
+        raise SystemExit('Wrong application or USB product. Re-prepare using your saved addresses in a fresh checkout.')
     prefix.with_suffix('.boot.bin').write_bytes(loader)
 prefix.with_suffix('.table.bin').write_bytes(table)
 prefix.with_suffix('.app.bin').write_bytes(blob[0x10000:])
 PY
 done
-(cd "$out" && shasum -a 256 *.bin > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+# An upgraded checkout may still have older images in this directory.
+(cd "$out" && shasum -a 256 esp32-rmk-dongle.{app,boot,inspect,table}.bin usb_probe.{app,inspect,table}.bin > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
