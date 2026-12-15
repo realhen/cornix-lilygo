@@ -1,5 +1,5 @@
 // LilyGO T-Dongle-S3 ST7735 SPI panel; only the display uses these GPIOs.
-use cornix_receiver_core::{HEIGHT, PairButton, ReceiverStatus, Side, WIDTH};
+use cornix_receiver_core::{ButtonAction, HEIGHT, PairButton, ReceiverStatus, Side, WIDTH};
 use embassy_time::Instant;
 use embedded_hal::spi::SpiBus as _;
 use esp_hal::{
@@ -15,8 +15,17 @@ use rmk::event::{
 use rmk::macros::processor;
 use rmk::types::{battery::BatteryStatus, connection::UsbState};
 
-use crate::frame::render_row;
+use crate::frame::{Countdown, FOOTER_Y, Theme, ThemePicker, render_row};
 
+#[derive(PartialEq, Eq)]
+struct Frame {
+    lines: [[u8; 25]; 4],
+    timer: Option<Countdown>,
+    theme: Theme,
+}
+
+// RMK user slots 0xe0/0xe1 hold bonds and 0xe2 holds the sleep profile.
+const THEME_SLOT: u8 = 0xe3;
 const X_OFFSET: u16 = 1;
 const Y_OFFSET: u16 = 26;
 
@@ -29,8 +38,9 @@ pub struct LilyScreen {
     backlight: Output<'static>,
     boot: Input<'static>,
     pair_button: PairButton,
+    themes: ThemePicker,
     status: ReceiverStatus,
-    previous: Option<[[u8; 25]; 4]>,
+    previous: Option<Frame>,
 }
 
 impl LilyScreen {
@@ -50,15 +60,20 @@ impl LilyScreen {
             backlight,
             boot,
             pair_button: PairButton::default(),
+            themes: ThemePicker::default(),
             status: ReceiverStatus::default(),
             previous: None,
         };
         // RMK builds processors before starting its transport and input tasks.
         // Complete the power-on sequence here, before the first USB request.
         if panel.init() {
-            let lines = panel.status.render_text();
-            if panel.lines(&lines).await {
-                panel.previous = Some(lines);
+            let frame = Frame {
+                lines: panel.status.render_text(),
+                timer: None,
+                theme: panel.themes.current,
+            };
+            if panel.lines(&frame).await {
+                panel.previous = Some(frame);
                 panel.backlight.set_low();
             }
         }
@@ -140,31 +155,41 @@ impl LilyScreen {
         true
     }
 
-    async fn lines(&mut self, lines: &[[u8; 25]; 4]) -> bool {
+    async fn lines(&mut self, frame: &Frame) -> bool {
+        // A timer tick needs just the footer. Keep the first frame and retries full.
+        let start = if self
+            .previous
+            .as_ref()
+            .is_some_and(|p| p.theme == frame.theme && p.lines[..3] == frame.lines[..3])
+        {
+            FOOTER_Y
+        } else {
+            0
+        };
         // One inclusive landscape window and one RAMWR. SPI2 is dedicated
         // to this panel. Leave CS asserted across yields, with SCK idle.
         let x_end = X_OFFSET + WIDTH as u16 - 1;
         let y_end = Y_OFFSET + HEIGHT as u16 - 1;
         if !self.command(0x2a, &[0, X_OFFSET as u8, 0, x_end as u8])
-            || !self.command(0x2b, &[0, Y_OFFSET as u8, 0, y_end as u8])
+            || !self.command(0x2b, &[0, (Y_OFFSET + start as u16) as u8, 0, y_end as u8])
         {
             return false;
         }
         self.cs.set_low();
         self.dc.set_low();
-        let ok = self.stream_frame(lines).await;
+        let ok = self.stream_frame(frame, start).await;
         self.cs.set_high();
         ok
     }
 
-    async fn stream_frame(&mut self, lines: &[[u8; 25]; 4]) -> bool {
+    async fn stream_frame(&mut self, frame: &Frame, start: usize) -> bool {
         if self.spi.write(&[0x2c]).is_err() || self.spi.flush().is_err() {
             return false;
         }
         self.dc.set_high();
         let mut row = [0; WIDTH * 2];
-        for y in 0..HEIGHT {
-            render_row(lines, y, &mut row);
+        for y in start..HEIGHT {
+            render_row(&frame.lines, frame.timer, frame.theme, y, &mut row);
             if self.spi.write(&row).is_err() || self.spi.flush().is_err() {
                 return false;
             }
@@ -198,10 +223,29 @@ impl LilyScreen {
     }
 
     async fn poll(&mut self) {
+        // The storage task starts after the panel's cold-start frame.
+        if !self.themes.loaded() {
+            let data = rmk::storage::read_user_data(THEME_SLOT).await;
+            self.themes.restore(data.as_deref());
+        }
+        let now = Instant::now().as_millis();
         let low = self.boot.is_low();
         rmk::cornix_commissioning::status::record_button(low);
-        if self.pair_button.observe(low, Instant::now().as_millis()) {
-            rmk::cornix_commissioning::open();
+        match self.pair_button.observe(low, now) {
+            Some(ButtonAction::Pair) => rmk::cornix_commissioning::open(),
+            Some(ButtonAction::NextTheme) => self.themes.cycle(now),
+            None => {}
+        }
+        if !low && let Some(record) = self.themes.take_save(now) {
+            // The storage task serves the write and subsequent read in FIFO order.
+            if rmk::storage::store_user_data(THEME_SLOT, &record)
+                .await
+                .is_ok()
+                && rmk::storage::read_user_data(THEME_SLOT).await.as_deref()
+                    == Some(record.as_slice())
+            {
+                self.themes.restore(Some(&record));
+            }
         }
         self.refresh().await;
     }
@@ -222,16 +266,29 @@ impl LilyScreen {
             UsbState::Configured | UsbState::Suspended
         );
         use rmk::cornix_commissioning::status;
+        let ready = status::input_ready();
         let mut lines = self.status.render_session(
             status::LINKS.load(core::sync::atomic::Ordering::Relaxed),
-            status::input_ready(),
+            ready,
         );
-        if self.status.pairing_seconds == 0 && self.pair_button.holding() {
+        if self.status.pairing_seconds == 0
+            && self.pair_button.pairing_prompt(Instant::now().as_millis())
+        {
             lines[3] = *b"HOLD TO PAIR             ";
         }
-        if self.previous.as_ref() != Some(&lines) && self.lines(&lines).await {
-            self.previous = Some(lines);
-            self.backlight.set_low();
+        let timer = Countdown::for_footer(rmk::sleep::idle::countdown(), ready, &lines[3]);
+        let frame = Frame {
+            lines,
+            timer,
+            theme: self.themes.current,
+        };
+        if self.previous.as_ref() != Some(&frame) {
+            if self.lines(&frame).await {
+                self.previous = Some(frame);
+                self.backlight.set_low();
+            } else {
+                self.previous = None;
+            }
         }
     }
 }

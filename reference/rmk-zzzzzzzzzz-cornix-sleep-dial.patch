@@ -1,0 +1,48 @@
+--- a/rmk/src/cornix_idle.rs
++++ b/rmk/src/cornix_idle.rs
+@@ -195,13 +195,27 @@
+ }
+
++fn remaining_seconds(total: u16) -> u16 {
++    let elapsed = (Instant::now().as_millis() as u32).wrapping_sub(START_MS.load(Relaxed));
++    u32::from(total).saturating_sub(elapsed / 1000) as u16
++}
++
++/// Total and remaining seconds on the same clock as the USB dashboard.
++/// No timer is displayed before settings load or while asleep.
++pub fn countdown() -> Option<(u16, u16)> {
++    let total = u16::from(current()?.timer()) * 60;
++    if crate::state::current_sleep_state() {
++        return None;
++    }
++    Some((total, remaining_seconds(total)))
++}
++
+ pub(crate) fn snapshot(out: &mut [u8], result: u8) {
+     let saved = current();
+     let c = saved.unwrap_or(DEFAULT);
+     let asleep = crate::state::current_sleep_state();
+-    let elapsed = (Instant::now().as_millis() as u32).wrapping_sub(START_MS.load(Relaxed));
+     let left = if asleep {
+         0
+     } else {
+-        (u32::from(c.timer()) * 60).saturating_sub(elapsed / 1000)
++        remaining_seconds(u16::from(c.timer()) * 60)
+     };
+     out[2..].fill(0);
+@@ -209,5 +223,5 @@
+     out[6] = c.timer();
+     out[7] = if saved.is_none() { 3 } else { result };
+-    out[8..10].copy_from_slice(&(left as u16).to_le_bytes());
++    out[8..10].copy_from_slice(&left.to_le_bytes());
+     out[10] = asleep as u8;
+     out[11..13].fill(255);
+--- a/rmk/src/sleep.rs
++++ b/rmk/src/sleep.rs
+@@ -9,5 +9,5 @@
+ #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+ #[path = "cornix_idle.rs"]
+-pub(crate) mod idle;
++pub mod idle;
+
+ use core::sync::atomic::Ordering;

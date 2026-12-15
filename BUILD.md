@@ -87,7 +87,7 @@ After both links work, test each side alone, then left Shift with right-hand let
 
 ## Security and recovery
 
-The BOOT button opens a 30-second enrollment window. The receiver requires the pre-provisioned secret for each side. Matching an advertised BLE address alone cannot enroll another keyboard. These files are sensitive even after installation. There is no forward secrecy or protection against extraction from readable flash. Use a trusted USB host and never publish a personalized build, dump or bond file.
+On the running receiver, hold BOOT for three seconds to open a 30-second enrollment window. A short tap changes the display theme. The receiver requires the pre-provisioned secret for each side. Matching an advertised BLE address alone cannot enroll another keyboard. These files are sensitive even after installation. There is no forward secrecy or protection against extraction from readable flash. Use a trusted USB host and never publish a personalized build, dump or bond file.
 
 For another release of the same set, reuse the original addresses and key directory. In a fresh checkout, repeat preparation with the same `PRIVATE`, build, then omit `--create` from personalization. Check the release, previously installed app, partition table and saved settings before an upgrade. Only use app-only writes at `0x10000` when the existing bootloader, table, storage and half protocol are compatible. Changing dashboard settings does not require a firmware build.
 

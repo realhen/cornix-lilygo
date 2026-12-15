@@ -200,7 +200,12 @@ fn settings() -> (u8, u16, u8) {
     sleep::idle::snapshot(&mut out, 0);
     assert_eq!(&out[2..6], b"CNS1");
     assert_eq!((out[7], out[13]), (0, 3));
-    (out[6], u16::from_le_bytes([out[8], out[9]]), out[10])
+    let left = u16::from_le_bytes([out[8], out[9]]);
+    assert_eq!(
+        sleep::idle::countdown(),
+        (out[10] == 0).then_some((u16::from(out[6]) * 60, left))
+    );
+    (out[6], left, out[10])
 }
 fn change(m: u8, corrupt: bool) -> u8 {
     let mut req = [0; 32];
@@ -306,8 +311,17 @@ fn main() {
         }
     );
     assert_eq!(normal, sleep::idle::timing(true));
+    assert_eq!(settings(), (5, 300, 0));
+    advance(150_001);
+    assert_eq!(settings(), (5, 150, 0));
+    advance(149_990);
+    assert_eq!(settings(), (5, 1, 0));
+    report_activity();
+    advance(0);
+    assert_eq!(settings(), (5, 300, 0));
     for _ in 0..3 {
         advance(300_000);
+        assert_eq!(settings(), (5, 0, 1));
         assert!(state::current_sleep_state());
         report_activity();
         advance(0);
