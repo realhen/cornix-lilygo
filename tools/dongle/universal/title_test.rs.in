@@ -1,0 +1,65 @@
+
+#[test]
+fn title_follows_the_authenticated_session_and_keeps_the_usb_indicator() {
+    let models = model::Models::new();
+    let mut status = ReceiverStatus::default();
+    status.usb_ready = true;
+    let mut header = status.render_text()[0];
+    assert_eq!(&header[..9], b"RMK USB  ");
+    let mut expect = |ready, name: &[u8; 9]| {
+        models.render(&mut header, ready);
+        assert_eq!(&header[..9], name);
+        assert_eq!(&header[19..], b"USB OK");
+    };
+    models.report(0, 1);
+    expect(0, b"RMK USB  ");
+    expect(1, b"CORNIX LP");
+    models.clear(0);
+    expect(0, b"RMK USB  ");
+    // New keyboard connects right first. No stale trailing characters.
+    models.report(1, 4);
+    expect(2, b"LILY58   ");
+    models.report(0, 4);
+    expect(3, b"LILY58   ");
+    models.clear(1);
+    expect(1, b"LILY58   ");
+    models.clear(0);
+    expect(1, b"RMK USB  ");
+    models.report(1, 4);
+    expect(2, b"LILY58   ");
+    models.report(0, 1);
+    expect(3, b"RMK USB  ");
+    models.report(0, 255);
+    expect(1, b"RMK USB  ");
+    models.report(2, 1);
+    expect(0, b"RMK USB  ");
+}
+
+#[test]
+fn lily58_changes_only_the_title_pixels_in_every_theme() {
+    let status = ReceiverStatus::default();
+    let models = model::Models::new();
+    let mut lines = status.render_text();
+    let mut lily = lines;
+    models.report(0, 1);
+    models.render(&mut lines[0], 1);
+    models.report(0, 4);
+    models.render(&mut lily[0], 1);
+    for theme in 0u8..6 {
+        let palette = frame::Theme::load(Some(&[b'T', theme, !theme]));
+        let mut changed = 0;
+        for y in 0..HEIGHT {
+            let mut a = [0; WIDTH * 2];
+            let mut b = [0; WIDTH * 2];
+            frame::render_row(&lines, None, palette, y, &mut a);
+            frame::render_row(&lily, None, palette, y, &mut b);
+            for x in 0..WIDTH {
+                if a[2*x..2*x+2] != b[2*x..2*x+2] {
+                    assert!((8..62).contains(&x) && (6..13).contains(&y));
+                    changed += 1;
+                }
+            }
+        }
+        assert!(changed > 0);
+    }
+}

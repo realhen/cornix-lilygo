@@ -29,6 +29,8 @@ The dashboard stays blank until it receives a live USB reading. Disconnecting cl
 
 ## Display and BOOT button
 
+The [experimental receiver](tools/dongle/README.md#keyboard-name-on-the-display) shows the connected model in the upper left. Pair a compatible Lily58 and the title changes to **LILY58**. The standard Cornix LP build keeps its fixed title.
+
 With the LilyGO already running, **tap BOOT** to cycle through Glacier, Solar, Orchid, Paper, Carbon and Classic. Glacier is the default. The color changes on release. Wait two seconds after your last tap before unplugging so the receiver can save your choice.
 
 For pairing, use the hold time for your build in the table above. Start the hold with the dongle already running. Holding BOOT while plugging in the LilyGO enters the bootloader.

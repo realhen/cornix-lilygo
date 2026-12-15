@@ -2,6 +2,14 @@
 
 This experimental build pairs a LilyGO T-Dongle S3 with one split keyboard. It remembers both sides as a single identity. There is no list of remembered keyboards or automatic takeover. The standard Cornix build remains available separately.
 
+## Keyboard name on the display
+
+The upper left shows the active keyboard model, such as **CORNIX LP** or **LILY58**. Either half can identify the keyboard. The title stays visible during connected sleep. With no ready half, no recognized report or conflicting model reports, the title reads **RMK USB**. The USB device name and shared Vial layout stay the same.
+
+Each updated half includes its model ID with the cached battery status sent at connection and with subsequent battery updates. The receiver uses only authenticated split messages and chooses the corresponding label from its own catalog. A model report cannot select a keyboard, change a pairing or wake the keyboard. A disconnected side loses its label, and the next connection reports it again.
+
+For an existing experimental set, update the **receiver first**, then build both halves from this revision with the same owner, model and unit. Earlier halves send battery reports without a model. Earlier receivers cannot interpret the new combined report. No change to the pairing record is needed for this update within protocol 2.
+
 ## How the button works
 
 | Action | Expected behaviour |
@@ -31,7 +39,7 @@ The first switch to this protocol requires a new receiver application and both h
 - The pairing operation writes one checked record in RMK user slot `0xe4`. The timing profile and theme use `0xe2` and `0xe3`. There is no whole-storage erase in the pairing operation.
 - The receiver keeps the main branch's timing defaults, active and idle timing negotiation, per-profile timers, sleep countdown and six screen themes. The saved 15 ms awake and 50 ms asleep configuration is a custom profile. A new device still uses the standard default.
 - The shared Vial definition exposes 90 logical positions. Saved overrides for all 50 Cornix keys retain their original storage coordinates. Extra positions use separate rows that a legacy reader ignores. Remapping a shared position affects all keyboards using it. The Vial ID and compiled default layers differ from the standard receiver. Unlock positions are Q and W.
-- The USB product is ESP32 RMK Dongle. The keyboard display title is separate. No live settings were read for these tests. Export Vial and preserve the current firmware and settings before a hardware migration. Schema compatibility with the earlier pre-release three-slot prototype is not promised.
+- The USB product remains ESP32 RMK Dongle when you switch keyboards. No live settings were read for these tests. Export Vial and preserve the current firmware and settings before a hardware migration. Schema compatibility with the earlier pre-release three-slot prototype is not promised.
 
 ## Build and check
 
@@ -69,6 +77,6 @@ python3 -B scripts/test_cornix_bonds.py
 
 ## Verification scope
 
-The receiver and Cornix LP and Corne half images passed offline builds, key-derivation and image checks. The firmware tests covered all 654 profile switch positions, round trips for all 90 Vial coordinates, pairing restrictions, held-key cleanup, theme taps and three simulated five-minute 15 → 50 → 15 ms cycles on both links. The ESP linker still reports its existing read/write/execute segment warning. Startup and image checks passed.
+The receiver and Cornix LP and Lily58 half images passed offline builds, key-derivation and image checks. LCD tests cover the title change in all six themes. The firmware tests covered all 654 profile switch positions, round trips for all 90 Vial coordinates, pairing restrictions, held-key cleanup, theme taps and three simulated five-minute 15 → 50 → 15 ms cycles on both links. The ESP linker still reports its existing read/write/execute segment warning. Startup and image checks passed.
 
 The physical replacement flow, long press, first-key wake, power draw, real Vial and settings migration, and reconnect behaviour need a coordinated bench test. No live keyboard, receiver or hosted dashboard was changed.
