@@ -36,8 +36,6 @@ button:disabled,select:disabled{opacity:.52;cursor:default}
 :focus-visible{outline:3px solid var(--gold);outline-offset:3px}
 #message:not(:empty){margin-bottom:13px}
 #toolbar{margin:5px 0 14px}
-#sampleLabel{display:flex;align-items:center;flex-wrap:wrap;gap:10px;max-width:100%}
-#toolbar select{font-weight:500;padding:8px 12px}
 section{background:var(--paper);border:1px solid var(--edge);border-radius:14px;overflow:hidden}
 .pad,.half{padding:18px 21px}
 #summary{background:#202e34;border-bottom:1px solid var(--edge)}
@@ -141,12 +139,12 @@ input::file-selector-button{font-size:13px;padding:7px 10px;margin-right:8px}
 </style>
 </head>
 <body><main>
-<header><b><svg viewBox="0 0 44 22" aria-hidden="true"><path d="M0 3h5v5H0zm7-2h5v5H7zm7 1h5v5h-5zM0 10h5v5H0zm7-2h5v5H7zm7 1h5v5h-5zm2 7h5v5h-5zM39 3h5v5h-5zm-7-2h5v5h-5zm-7 1h5v5h-5zm14 8h5v5h-5zm-7-2h5v5h-5zm-7 1h5v5h-5zm-2 7h5v5h-5z"/></svg>Cornix LP</b><span id="mode">Preview</span></header>
+<header><b><svg viewBox="0 0 44 22" aria-hidden="true"><path d="M0 3h5v5H0zm7-2h5v5H7zm7 1h5v5h-5zM0 10h5v5H0zm7-2h5v5H7zm7 1h5v5h-5zm2 7h5v5h-5zM39 3h5v5h-5zm-7-2h5v5h-5zm-7 1h5v5h-5zm14 8h5v5h-5zm-7-2h5v5h-5zm-7 1h5v5h-5zm-2 7h5v5h-5z"/></svg>Cornix LP</b><span id="mode" class="muted">Disconnected</span></header>
 <div class="row hero"><div><h1>Receiver dashboard</h1><p>Tune Bluetooth and sleep, check batteries and verify both wireless links.</p></div>
-<div class="actions"><button class="primary" id="connect">Connect via USB</button><button id="export">Save report</button></div></div>
+<div class="actions"><button class="primary" id="connect">Connect via USB</button><button id="export" disabled hidden>Save report</button></div></div>
 <p id="message" role="status" class="warn"></p>
+<div id="readings" hidden>
 <div class="row" id="toolbar">
-<label id="sampleLabel"><span class="caps muted">Preview</span><select id="sample" aria-label="Choose a sample"></select></label>
 <span id="versions" class="mono muted"></span><span class="mono muted" id="uptime"></span>
 </div>
 <section id="profiles" class="pad" aria-label="Bluetooth settings" hidden>
@@ -191,14 +189,15 @@ input::file-selector-button{font-size:13px;padding:7px 10px;margin-right:8px}
 <p>A full pass also requires an input count change and a USB keyboard report count change between the final idle and first active samples. These counters cover the sampling window and cannot establish which key arrived first. Intervals describe radio scheduling. This check cannot establish typing latency, first-key delivery, host wake or battery life.</p>
 </details>
 </section>
+</div>
 <details><summary>Connecting, privacy and counters</summary>
 <p>Open this file in desktop Chrome or Edge. Close Vial.rocks and other monitors first. Select <strong>Connect via USB</strong>, then <strong>Cornix Receiver</strong>. Disconnect before returning to Vial. Only a top-level local file or secure loopback page can request the device.</p>
 <p>The dashboard reads the timer and battery levels (CNS1) when available. Save to receiver writes the selected profile and timer together, then reads them back. A separate check confirms the actual radio settings. Checking status leaves the countdown alone. The monitor asks for status (CNX1), negotiated timing (CNT1) and diagnostics (CNB1) on the receiver’s Vial interface. Older builds may only report CNX1. The idle flags alone cannot prove a timing change. On CNB1, the bond indicator reflects stored enrollment. Encryption and authentication reflect the receiver’s current security stage. With preinstalled bonds, authentication means proof of the shared key, independent of any passkey exchange.</p>
 <p>Counts below the two halves combine both sides and wrap after 255. Setup and timing failures may be historical. USB writes and accepted inputs need not match. A subscribed link alone cannot confirm its scanner works.</p>
 <p>Save report exports a JSON snapshot of aggregate counters, link state, timing and the sleep check. It excludes key identities, raw packets, hardware identifiers and firmware files. The page has no analytics, network requests or persistent storage.</p>
 </details>
-<section id="release" class="pad">
-<div class="row subhead"><h2>Check a firmware release</h2><span class="caps muted">Offline · Files only</span></div>
+<details id="release">
+<summary>Check a firmware release offline</summary>
 <p>Choose the <strong>release.json</strong> manifest from a trusted personalized Cornix set and all images listed in it. Keep these files private. Never select a separate bond file. The checker verifies SHA-256, sizes, app boundaries and image structure in this tab.</p>
 <div class="pair">
 <label>1 · Release manifest<input id="manifest" type="file" accept=".json,application/json"></label>
@@ -207,7 +206,7 @@ input::file-selector-button{font-size:13px;padding:7px 10px;margin-right:8px}
 <div class="actions"><button id="verify">Check files</button><button id="clear">Clear files</button></div>
 <div role="status" id="fileResult"></div>
 <p class="small">Use the LilyGO app only. Merged flash dumps, bootloaders and partition tables are rejected. Blank templates are rejected. Provisioning records are checked locally against the declared side and any included receiver. Checksums cannot authenticate the publisher or prove hardware compatibility. This receiver has no supported browser update transport. Nothing is installed.</p>
-</section>
+</details>
 <footer>Local only · Only Bluetooth timing and the sleep timer can be changed here. No pairing, layout changes or key capture.</footer>
 </main><script>
 'use strict';
@@ -369,32 +368,6 @@ function advance(previous,s,elapsed){
   if(next.idle&&!next.wake&&confirmed(s,false))next.wake=s;
   return next;
 }
-// Synthetic demo packets. No personal captures are shipped.
-const samples=['Left joining','Subscription complete','Right only','Both reconnected',
-  'After typing','Before sleep','Receiver asleep'].map((name,i)=>{
-  const p=new Uint8Array(32),v=new DataView(p.buffer);
-  p.set([2,240,67,78,88,49]);
-  p.set([3,i===2?2:3,i===0||i===2?2:3,i===6?1:0,i===6?3:0],16);
-  v.setUint32(21,300000+i*30000,true);
-  p[25]=p[26]=122+2*i;
-  return [name,Array.from(p)];
-});
-function sampleStatus(i){return decode('X',new DataView(Uint8Array.from(samples[i][1]).buffer))}
-function example(i){
-  if(i<samples.length)return {x:sampleStatus(i),t:null,b:null};
-  const idle=i===8, pending=i===9, securing=i===10;
-  const x={...sampleStatus(4),sub:securing?1:3,sleep:+idle,idle:idle?3:pending?2:0};
-  const t={sleep:x.sleep,sub:x.sub,links:[0,1].map(j=>{
-    if(securing&&j===1)return {interval:0,latency:0,timeout:0,phase:0,attempts:0,requests:0,completions:0,errors:0,code:0};
-    const slow=idle||(pending&&j===1);
-    return {interval:slow?16:12,latency:slow?259:30,timeout:slow?1100:600,
-      phase:pending&&j===1?2:1,attempts:1,requests:4,completions:slow?3:4,errors:0,code:0};
-  })};
-  const b={encrypted:securing?1:3,bonded:3,authenticated:securing?1:3,ready:securing?1:3,usbErrors:0,recoveries:0,
-    links:[0,1].map(j=>({stage:securing&&j===1?2:5,failure:securing&&j===1?1:0,inputs:j?62:94,ageMs:idle?607000:j?10320:430}))};
-  const settings={minutes:5,remaining:idle?0:252,sleep:x.sleep,batteries:securing?[87,255]:[87,93],policy:2};
-  return {x,t,b,settings};
-}
 // Capture only the counters at the two radio observations. Later input cannot
 // turn a button-only wake into proof of the first key arriving over USB.
 function wakeEvidence({idle,wake}){
@@ -405,10 +378,9 @@ function wakeEvidence({idle,wake}){
   const input=sides?sides.length>0:wake.x.rx!==idle.x.rx;
   return {sides,input,reports,inputAndUsb:input&&reports>0};
 }
-function trialText(trial,previewing){
+function trialText(trial){
   const s=trial.last;
   if(!s.t)return ['Timing unavailable','CNX1 shows idle flags only. This receiver cannot confirm sleep or wake timing through the monitor.','warn'];
-  if(previewing)return ['Preview only','Connect the receiver to start a continuous check. Selecting samples never counts as a live pass.','muted'];
   if(!both(s))return ['Waiting for both halves','Both links must stay subscribed with current timing. Any interrupted check has been cleared.','warn'];
   if(trial.wake){
     const ev=wakeEvidence(trial);
@@ -499,7 +471,7 @@ function refreshEditor(){
   }
   editor.dirty=!sameConfig(c,editor.base);
   if(session)session.notice='';
-  timerPanel(current.trial.last,current.source==='live');
+  timerPanel(current.trial.last);
 }
 function pickMode(mode){
   if(!editor||session?.saving)return;
@@ -521,15 +493,15 @@ $('restoreCustom').onclick=()=>{
 };
 $('discard').onclick=()=>{
   editor=null;
-  timerPanel(current.trial.last,current.source==='live');
+  timerPanel(current.trial.last);
 };
-function renderProfiles(s,live,canEdit,busy){
+function renderProfiles(s,canEdit,busy){
   const cfg=s.settings?.config;
   $('profiles').hidden=!cfg;
   if(!cfg){editor=null;return}
   if(!editor||(!editor.dirty&&!sameConfig(editor.base,cfg)))loadEditor(s.settings);
   const {c,dirty}=editor;
-  const mode=c.mode,editable=(!live||canEdit)&&!busy;
+  const mode=c.mode,editable=canEdit&&!busy;
   const conflict=!sameConfig(editor.base,cfg);
   const m=c.timers[mode];
   for(const j of [0,1,2])$('preset'+j).setAttribute('aria-pressed',String(mode===j));
@@ -538,7 +510,7 @@ function renderProfiles(s,live,canEdit,busy){
   $('editTiming').hidden=mode!==2;
   $('field1').hidden=!$('separate').checked;
   chooser.value=String(m);chooser.disabled=!editable;
-  set('profileState',live?'Saved · '+titles[cfg.mode]+(confirmed(s,!!s.x.sleep)?' · Both links confirmed':' · Awaiting both links'):'Preview · Changes stay here');
+  set('profileState','Saved · '+titles[cfg.mode]+(confirmed(s,!!s.x.sleep)?' · Both links confirmed':' · Awaiting both links'));
   set('modeHelp',[
     'One setting for typing and sleep. Each half can skip quiet check-ins immediately. The timer changes the sleep indicator without changing Bluetooth speed.',
     'Adapted from Cornix v1.12. The LilyGO uses 15 ms while awake because it cannot reliably restore the original 7.5 ms with both halves connected. Sleep uses the factory 200 ms interval and may delay the first key.',
@@ -553,8 +525,8 @@ function renderProfiles(s,live,canEdit,busy){
     set('gapText',sameConfig(a,z)?line(a):'Awake '+line(a)+' / Sleep '+line(z),'small good');
     valid=true;
   }catch(e){set('gapText',e.message,'small warn')}
-  $('save').disabled=!live||!editable||!dirty||!valid;
-  set('settingNote',!live?'Preview only. Connect to save.':busy?'Checking saved settings…':!canEdit?'Waiting for receiver status.':
+  $('save').disabled=!editable||!dirty||!valid;
+  set('settingNote',busy?'Checking saved settings…':!canEdit?'Waiting for receiver status.':
     dirty?(valid?'Unsaved · '+titles[mode]+' · '+m+' min':'Resolve the warning before saving.'):session.notice||'Saved on the LilyGO.','small '+(dirty?'warn':'muted'));
   if(dirty)set('saved','Sleep after '+m+' min');
   if(dirty)set('caption','Current timer');
@@ -564,7 +536,7 @@ async function saveProfiles(s){
   const {base,c}=structuredClone(editor),generation=s.generation;
   const valid=()=>session===s&&generation===s.generation&&!document.hidden&&s.device.opened&&current?.source==='live';
   s.saving=true;clearTimeout(s.timer);
-  timerPanel(current.trial.last,true);
+  timerPanel(current.trial.last);
   try{
     if(s.busy)await new Promise(resolve=>s.drained=resolve);
     if(!valid()||Date.now()-s.at>gapLimit||!consistent(current.trial.last))return;
@@ -578,24 +550,24 @@ async function saveProfiles(s){
     editor=null;
     s.notice='Saved and read back from the LilyGO.';
     s.trial=advance(null,{...current.trial.last,settings:check},0);
-    render(s.trial,'live');
+    render(s.trial);
   }catch(error){
     if(session===s)stop(error.message+' Profile save unconfirmed.'+again);
   }finally{
     s.saving=false;
     if(session===s&&!document.hidden){
-      if(current)timerPanel(current.trial.last,true);
+      if(current)timerPanel(current.trial.last);
       s.timer=setTimeout(()=>poll(s),0);
     }
   }
 }
 
-function timerPanel(s,live){
+function timerPanel(s){
   const settings=s.settings;
-  const canEdit=!!(settings&&live&&session?.settings&&consistent(s));
+  const canEdit=!!(settings&&session?.settings&&consistent(s));
   const busy=!!session?.saving;
   const draft=canEdit&&session.draft;
-  chooser.value=String(draft||settings?.minutes||5);
+  chooser.value=settings?String(draft||settings.minutes):'';
   chooser.disabled=!canEdit||busy;
   $('save').disabled=!canEdit||busy||!draft||draft===settings.minutes;
   $('save').textContent=busy?'Saving…':'Save to receiver';
@@ -605,10 +577,10 @@ function timerPanel(s,live){
   $('dial').style.setProperty('--fill',settings?(100*left/(settings.minutes*60))+'%':'0%');
   set('caption',s.x.sleep?'Asleep':settings?'Until sleep':'Timer');
   set('saved',settings?'Sleep after '+settings.minutes+' min':'Sleep timer');
-  const note=!live?'Preview only. Connect to edit the timer.':!canEdit?(settings?'Waiting for consistent receiver status.':'This receiver firmware supports monitoring only.'):
+  const note=!canEdit?(settings?'Waiting for consistent receiver status.':'This receiver firmware supports monitoring only.'):
     busy?'Waiting for confirmation…':draft?'Unsaved change.':session.notice||'Saved on the LilyGO. Applies to both halves.';
   set('settingNote',note,canEdit&&!draft&&!busy?'small good':'small muted');
-  renderProfiles(s,live,canEdit,busy);
+  renderProfiles(s,canEdit,busy);
 }
 chooser.onchange=()=>{
   if(editor&&!session?.saving){
@@ -620,7 +592,7 @@ chooser.onchange=()=>{
   const value=Number(chooser.value);
   s.draft=value===current.trial.last.settings.minutes?0:value;
   s.notice='';
-  timerPanel(current.trial.last,true);
+  timerPanel(current.trial.last);
 };
 function savePacket(m){
   requireValue(Number.isInteger(m)&&m>=1&&m<=60,'Choose 1 to 60 minutes.');
@@ -635,7 +607,7 @@ $('save').onclick=async()=>{
   const m=s.draft;
   const generation=s.generation;
   s.saving=true;clearTimeout(s.timer);
-  timerPanel(current.trial.last,true);
+  timerPanel(current.trial.last);
   try{
     // Finish any status read before starting the single write. Never replay a timed-out write.
     if(s.busy)await new Promise(resolve=>s.drained=resolve);
@@ -650,23 +622,23 @@ $('save').onclick=async()=>{
     current.trial.last.settings=check;
     s.draft=0;s.notice='Saved and verified on the LilyGO.';
     s.trial=advance(null,current.trial.last,0);
-    render(s.trial,'live');
+    render(s.trial);
   }catch(error){
     if(session===s)stop(error.message+' Timer change unconfirmed.'+again);
   }finally{
     s.saving=false;
     if(session===s&&!document.hidden){
-      if(current)timerPanel(current.trial.last,true);
+      if(current)timerPanel(current.trial.last);
       s.timer=setTimeout(()=>poll(s),current?1000:0);
     }
   }
 };
 
-function render(trial,source){
-  const s=trial.last,{x,t,b}=s,previewing=source!=='live';
-  current={trial,source};
-  timerPanel(s,!previewing);
-  set('mode',previewing?(source==='synthetic'?'Simulated · Preview':'Simulated · Preview'):'Live · USB',previewing?'warn':'good');
+function render(trial){
+  const s=trial.last,{x,t,b}=s;
+  current={trial,source:'live'};
+  timerPanel(s);
+  set('mode','Live · USB','good');
   set('versions',['CNX1',t?'CNT1':'',b?'CNB1':'',s.settings?'CNS1':''].filter(Boolean).join(' · '));
   set('uptime','Uptime '+duration(x.ms));
   const active=x.sub&x.link,waiting=x.link&~x.sub;
@@ -690,38 +662,28 @@ function render(trial,source){
     'Link attempts · '+x.scans,'Last drop · '+(x.reason?hex(x.reason):'None')];
   if(b)extra.push('USB errors / retries · '+b.usbErrors+' / '+b.recoveries);
   $('extra').replaceChildren(...extra.map(value=>{const el=document.createElement('span');el.textContent=value;return el}));
-  const [headline,detail,style]=trialText(trial,previewing);
+  const [headline,detail,style]=trialText(trial);
   if($('trialState').textContent!==headline)set('trialState',headline,style);
   set('trialDetail',detail);
-  $('dashboard').hidden=false;$('resetTrial').disabled=previewing||!t;$('export').disabled=false;
+  $('resetTrial').disabled=!t;
+  $('readings').hidden=false;
+  $('export').hidden=$('export').disabled=false;
 }
-function preview(){
-  if(session)return;
-  const i=Number($('sample').value);
-  editor=null;
-  const demo=example(i);
-  if(i===7){
-    demo.settings.config=defaultConfig();demo.settings.policy=3;
-    for(const r of demo.t.links){r.latency=49;r.timeout=300}
-  }
-  render(advance(null,demo,0),i<samples.length?'saved':'synthetic');
-}
-const options=[...samples.map(([label])=>'Demo · '+label),'Demo · Active links','Demo · Idle confirmed','Demo · Wake pending','Demo · Securing right'];
-for(const [i,label] of options.entries())$('sample').add(new Option(label,i));
-$('sample').value='7';$('sample').onchange=preview;
-preview();
 function clearLive(mode){
-  current=null;editor=null;$('profiles').hidden=true;
-  $('save').disabled=chooser.disabled=true;
-  set('settingNote','Waiting for a fresh status sample.','small muted');
-  set('count','—');set('saved','Sleep timer');set('caption','Timer');$('dial').style.setProperty('--fill','0%');
+  current=null;editor=null;
   if(session){session.trial=null;session.draft=0;session.notice=''}
-  $('export').disabled=true;$('resetTrial').disabled=true;$('dashboard').hidden=true;
-  set('mode',mode,'warn');set('trialState','Check paused','warn');set('trialDetail','Waiting for a fresh status sample.');
-  set('uptime','');set('versions','');
+  $('readings').hidden=true;
+  $('profiles').hidden=$('export').hidden=true;
+  $('export').disabled=$('resetTrial').disabled=$('save').disabled=chooser.disabled=true;
+  chooser.value='';
+  $('sides').replaceChildren();$('extra').replaceChildren();
+  for(const id of ['versions','uptime','title','power','detail','count','caption','saved','settingNote',
+    'rx','tx','drops','errors','trialState','trialDetail','profileState','modeHelp','gapText'])set(id,'');
+  set('mode',mode,mode==='Disconnected'?'muted':'warn');
 }
+clearLive('Disconnected');
 $('resetTrial').onclick=()=>{
-  if(session&&current)render(session.trial=advance(null,current.trial.last,0),'live');
+  if(session&&current)render(session.trial=advance(null,current.trial.last,0));
 };
 function report({source,trial}){
   return {format:'cornix-monitor-v1',source,units:{interval:'1.25 ms',latency:'events',timeout:'10 ms',ms:'uptime ms'},
@@ -744,8 +706,8 @@ function stop(message){
     if(old.receive)old.device.removeEventListener('inputreport',old.receive);
     if(old.device.opened)old.device.close().catch(()=>{});
   }
-  $('sampleLabel').hidden=false;$('connect').textContent='Connect via USB';
-  set('message',message);preview();
+  $('connect').textContent='Connect via USB';
+  clearLive('Disconnected');set('message',message);
 }
 function read(s,kind,packet=request(kind)){
   return new Promise((resolve,reject)=>{
@@ -805,7 +767,7 @@ async function poll(s){
     s.trial=advance(s.trial,{x,t,b,settings},now-s.at);s.at=now;
     clearTimeout(s.expiry);
     s.expiry=setTimeout(()=>{if(session===s)clearLive('Stale')},gapLimit);
-    set('message','');render(s.trial,'live');
+    set('message','');render(s.trial);
   }catch(err){
     if(session===s)stop(err.message+again);
   }finally{
@@ -814,7 +776,7 @@ async function poll(s){
   }
 }
 $('connect').onclick=async()=>{
-  if(session)return stop('Disconnected. Showing preview data.');
+  if(session)return stop('');
   if(!localPage||!navigator.hid)return stop('WebHID requires desktop Chrome or Edge and a secure local page.');
   $('connect').disabled=true;
   set('message','');
@@ -827,7 +789,7 @@ $('connect').onclick=async()=>{
       'Select only the Cornix Receiver interface.');
     const s={device:d,at:0,generation:0,busy:false};
     session=s;
-    $('sampleLabel').hidden=true;clearLive('Connecting');
+    clearLive('Connecting');
     await d.open();
     if(session!==s){if(d.opened)await d.close();return}
     s.receive=e=>{if(session===s&&e.target===d){
@@ -839,7 +801,7 @@ $('connect').onclick=async()=>{
   }catch(err){stop(err.name==='NotAllowedError'?'No device selected.':'Cannot open the Cornix Receiver.'+again)}
   finally{$('connect').disabled=false}
 };
-navigator.hid?.addEventListener('disconnect',e=>{if(session?.device===e.device)stop('Receiver unplugged. Showing preview data.')});
+navigator.hid?.addEventListener('disconnect',e=>{if(session?.device===e.device)stop('Receiver unplugged.')});
 document.addEventListener('visibilitychange',()=>{
   const s=session;if(!s)return;
   if(document.hidden){

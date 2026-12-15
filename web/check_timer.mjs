@@ -9,7 +9,7 @@ function section(start, stop) {
   return html.slice(a,b);
 }
 const { savePacket, request, decode, profilePacket, defaultConfig, crc16 } = new Function(
-  section('function requireValue(', 'const samples=') +
+  section('function requireValue(', 'function wakeEvidence(') +
   section('function savePacket(', "$('save').onclick") +
   '; return {savePacket,request,decode,profilePacket,defaultConfig,crc16}'
 )();

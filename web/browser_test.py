@@ -42,8 +42,10 @@ const fake=Object.assign(new EventTarget(),{
     if(response==='busy')throw Error('busy');
     const v=new DataView(packet.slice().buffer);
     if(kind==='X'){
-      const x=Uint8Array.from(samples[4][1]);
-      new Uint8Array(v.buffer).set(x);v.setUint32(21,clock,true);
+      v.setUint8(5,49);
+      new Uint8Array(v.buffer).set([3,3,3],16);
+      v.setUint32(21,clock,true);
+      v.setUint8(25,130);v.setUint8(26,130);
       if(response!=='stale')clock+=1300;
       v.setUint8(19,+(response==='sleep'));v.setUint8(20,response==='sleep'?3:0);
       if(fixed)v.setUint8(20,balanced?(response==='sleep'?3:response==='pending'?2:0):0);
@@ -94,7 +96,11 @@ const fake=Object.assign(new EventTarget(),{
           v.setUint32(at+2,123456+at-(response==='sleep'&&at===22?2:0),true);v.setUint32(at+6,at===12?4294967295:2000,true);
         }
         if(response==='badDiag')v.setUint8(12,10);
-        if(response==='noAuth')v.setUint8(8,1);
+        if(response==='securing'){
+        new Uint8Array(v.buffer).set([1,3,1,1],6);
+        v.setUint8(22,2);
+      }
+      if(response==='noAuth')v.setUint8(8,1);
         if(response==='badReady')v.setUint8(22,4);
       }
     }
@@ -122,40 +128,52 @@ TEST = """<script>
   const step=async mode=>{response=mode;await poll(session)};
   const hide=value=>{hidden=value;document.dispatchEvent(new Event('visibilitychange'))};
   check(!log.length&&openCount===0,'passive');
-  for(const [i,label] of options.entries()){
-    $('sample').value=i;$('sample').dispatchEvent(new Event('change'));
-    check($('sides').children.length===2&&document.documentElement.scrollWidth<=innerWidth,label);
-    check(!report(current).verification,'preview cannot verify');
-  }
-  check($('sides').textContent.includes('Unencrypted'),'encryption warning');
-  $('sample').value=0;preview();
-  check($('title').textContent.includes('still connecting')&&$('rx').textContent==='122','bench sample');
-  check($('trialState').textContent.includes('unavailable'),'legacy preview');
+  const blank=()=>!current&&!editor&&$('readings').hidden&&$('export').hidden&&$('export').disabled&&
+    !$('sides').childElementCount&&!$('uptime').textContent&&!$('rx').textContent&&
+    ['dashboard','trial','profiles','sleepPanel','toolbar'].every(id=>!$(id).getClientRects().length);
+  check(blank()&&!$('sample')&&$('mode').textContent==='Disconnected','blank startup');
+  check(document.documentElement.scrollWidth<=innerWidth,'disconnected viewport');
+  const fixture=(state)=>{
+    const idle=state==='sleep',pending=state==='pending';
+    const x={saved:3,link:3,sub:3,sleep:+idle,idle:idle?3:pending?2:0,ms:10000,tx:20,scans:0,drops:0};
+    const t={sleep:x.sleep,sub:x.sub,links:[0,1].map(i=>{
+      const slow=idle||(pending&&i===1);
+      return {interval:slow?16:12,latency:slow?259:30,timeout:slow?1100:600,phase:pending&&i===1?2:1};
+    })};
+    const b={encrypted:3,bonded:3,authenticated:3,ready:3,links:[{stage:5,inputs:2},{stage:5,inputs:2}]};
+    return {x,t,b,settings:{minutes:5,sleep:x.sleep,policy:2}};
+  };
   check(localPage,'trusted local file');
   await connect('legacy');
+  check($('trialState').textContent.includes('unavailable')&&!$('minutes').value,'legacy has no invented timer');
   check(log.join('')==='XTBS'&&session&&!current.trial.last.t&&!current.trial.last.b,'legacy fallback');
   await step('legacy');check(log.join('')==='XTBSX','no repeated unsupported commands');
-  await $('connect').onclick();check(!session&&!fake.opened,'manual close');
+  await $('connect').onclick();check(!session&&!fake.opened&&blank(),'manual close');
   fake.productName='Other';await connect('active');check(!session&&openCount===1,'wrong name');fake.productName='Cornix Receiver';
   fake.collections[0].usage=0;await connect('active');check(!session&&openCount===1,'wrong collection');fake.collections[0].usage=0x61;
-  await connect('cancel');check(!session&&openCount===1,'cancel');
+  await connect('cancel');check(!session&&openCount===1&&blank(),'cancel');
   for(const mode of ['badID','badPrefix','badStatus','badTiming','badDiag','noAuth','badReady','wrongOrder','busy']){
     await connect(mode);check(!session&&!fake.opened&&$('message').textContent.length>0,mode);
   }
   await connect('timeout');const count=log.length;
-  check(session.busy,'timeout waiting');await poll(session);check(count===log.length,'single flight');
-  await wait(2220);check(!session&&!fake.opened,'timeout closes');
-  await connect('stale');await step('stale');check(!session,'stale uptime');
+  check(session.busy&&blank(),'blank while waiting for first poll');await poll(session);check(count===log.length,'single flight');
+  await wait(2220);check(!session&&!fake.opened&&blank(),'timeout closes');
+  await connect('stale');await step('stale');check(!session&&blank(),'stale uptime');
   await connect('active');
   check(session&&$('mode').textContent.includes('Live')&&$('title').textContent.includes('ready'),'live');
   check(current.trial.last.b.links[0].ageMs===null&&current.trial.last.b.links[1].inputs===123478,'diagnostics');
   check(!current.trial.wake,'awake alone');
+  check(!$('readings').hidden&&!$('export').hidden&&$('sides').children.length===2,'live readings');
+  await step('securing');check($('sides').textContent.includes('Unencrypted'),'encryption warning');
+  await step('busy');
+  check(!session&&blank()&&$('message').textContent.includes('USB request failed'),'USB failure clears readings');
+  await connect('active');
   await step('sleep');check(current.trial.idle&&!current.trial.wake,'idle');
   await step('pending');check(current.trial.idle&&!current.trial.wake,'late wake');
   await step('active');check(!!current.trial.wake&&$('trialState').textContent.includes('Verified'),'verified');
   const out=report(current);
   check(out.verification.radioTimingVerified&&out.verification.evidence.sides.join(',')==='Right'&&out.verification.evidence.reports===2,'right wake evidence');
-  const clean=example(8),quiet=example(7);quiet.x.ms=clean.x.ms+1300;
+  const clean=fixture('sleep'),quiet=fixture('awake');quiet.x.ms=clean.x.ms+1300;
   const transition=()=>advance(advance(null,clean,0),quiet,1300);
   const result=()=>report({source:'live',trial:transition()}).verification;
   check(result().radioTimingVerified&&!result().verified,'timing only');
@@ -163,7 +181,7 @@ TEST = """<script>
   check(!result().verified,'no USB progress');
   clean.x.tx=255;quiet.x.tx=1;
   check(result().verified&&result().evidence.sides[0]==='Left'&&result().evidence.reports===2,'left wake and wrap');
-  const stale=example(9);stale.x.ms=quiet.x.ms+1300;
+  const stale=fixture('pending');stale.x.ms=quiet.x.ms+1300;
   check(!advance(transition(),stale,1300).wake,'timing regressed');
   quiet.b.links[1].inputs++;
   check(result().evidence.sides.length===2,'two sides in sampling window');
@@ -174,27 +192,27 @@ TEST = """<script>
   URL.createObjectURL=oldCreate;HTMLAnchorElement.prototype.click=oldClick;
   $('resetTrial').click();check(!current.trial.wake&&!current.trial.idle,'restart check');
   await step('sleep');hide(true);
-  check(!current&&!session.trial&&$('export').disabled&&$('dashboard').hidden,'hidden tab');
+  check(!current&&!session.trial&&$('export').disabled&&blank(),'hidden tab');
   response='active';hide(false);await wait(20);check(!current.trial.wake,'resume');
-  const init=advance(null,example(8),0);
+  const init=advance(null,fixture('sleep'),0);
   for(const change of [
     s=>s.x.drops++,s=>s.x.scans++,s=>s.x.ms=1,s=>s.x.sub=1,s=>s.t.sub=1,s=>s.x.link=1,
     s=>s.t.links[1].timeout=601,s=>s.t.links[0].latency=29,s=>s.t.links[1].phase=2,
     s=>s.t.links[1].interval=16,s=>s.t.sleep=1,s=>s.b.ready=1,s=>s.b=null
   ]){
-    const s=example(7);s.x.ms+=1000;change(s);check(!advance(init,s,1000).wake,'invalid cycle '+change);
+    const s=fixture('awake');s.x.ms+=1000;change(s);check(!advance(init,s,1000).wake,'invalid cycle '+change);
   }
-  const awake=example(7);awake.x.ms+=1000;
+  const awake=fixture('awake');awake.x.ms+=1000;
   check(!advance(init,awake,5000).wake,'polling gap');
-  const mixed=example(8);mixed.t.links[1].interval=160;mixed.t.links[1].latency=20;
+  const mixed=fixture('sleep');mixed.t.links[1].interval=160;mixed.t.links[1].latency=20;
   check(!advance(null,mixed,0).idle,'mixed idle');
-  const noHost=example(8);
+  const noHost=fixture('sleep');
   for(const row of noHost.t.links){row.interval=160;row.latency=20}
   check(!advance(advance(null,noHost,0),awake,1000).wake,'reject no-host idle');
-  const lite=example(8);lite.b=null;awake.b=null;
+  const lite=fixture('sleep');lite.b=null;awake.b=null;
   check(advance(advance(null,lite,0),awake,1000).wake,'CNT1 without CNB1');
   hid.dispatchEvent(Object.assign(new Event('disconnect'),{device:fake}));
-  check(!session&&!fake.opened&&current.source==='saved','detach');
+  check(!session&&!fake.opened&&blank(),'detach');
   check(!badQuery&&!writes&&$('save').disabled,'read-only queries');
   fixed=true;await connect('active');
   check($('minutes').value==='5'&&$('count').textContent==='05:00'&&$('sides').textContent.includes('91%'),'settings and battery');
@@ -211,11 +229,11 @@ TEST = """<script>
   check(report(current).verification.verified,'wake during four-part read');
   await step('sleep');await step('pending');
   await step('active');check(report(current).verification.verified,'confirmed after pending');
-  const changed=example(7);changed.x.ms+=1000;changed.settings.minutes=3;
+  const changed=fixture('awake');changed.x.ms+=1000;changed.settings.minutes=3;
   check(!advance(init,changed,1000).wake,'timer change resets trial');
-  const incoherent=example(7);incoherent.x.idle=3;
+  const incoherent=fixture('awake');incoherent.x.idle=3;
   check(!confirmed(incoherent,false),'fixed cannot confirm stale slow-link flags');
-  const foreign=example(7);foreign.x.saved=0;
+  const foreign=fixture('awake');foreign.x.saved=0;
   check(!confirmed(foreign,false),'saved and enrolled masks must agree');
   $('showDetails').click();check($('showDetails').ariaExpanded==='true','open details');
   await step('active');check(getComputedStyle(document.querySelector('.list')).display!=='none','details stay open');
@@ -248,9 +266,9 @@ TEST = """<script>
   check(report(current).verification.verified&&$('trialState').textContent.includes('15 ms'),'both balanced wake');
   await step('sleep');await step('wakeMidRead');
   check(report(current).verification.verified,'balanced transition between HID replies');
-  const truncated=example(8);truncated.t.links[0].latency=3;
+  const truncated=fixture('sleep');truncated.t.links[0].latency=3;
   check(!confirmed(truncated,true),'must preserve both bytes of 259 skips');
-  const oldIdle=example(8);oldIdle.t.links[1].latency=200;oldIdle.t.links[1].timeout=1500;
+  const oldIdle=fixture('sleep');oldIdle.t.links[1].latency=200;oldIdle.t.links[1].timeout=1500;
   check(!confirmed(oldIdle,true),'20 ms alone is insufficient');
   chooseTime(6);await $('save').onclick();chooseTime(5);await $('save').onclick();
   check(minutes===5&&writes===6&&!badQuery,'balanced timer save and restore');
@@ -295,10 +313,13 @@ TEST = """<script>
   $('preset2').click();config.timers[1]=22;await step('active');
   check($('save').disabled&&$('gapText').textContent.includes('elsewhere'),'stale draft');
   $('discard').click();$('preset1').click();response='failed';await saveNow();
-  check(!session&&writes===10&&config.mode===0,'profile write failed');
+  check(!session&&blank()&&writes===10&&config.mode===0,'profile write failed');
   await connect('active');$('preset1').click();response='changed';await saveNow();
   check(!session&&writes===11&&!badQuery&&$('message').textContent.includes('unconfirmed'),'readback mismatch stops without retry');
   await connect('corrupt');check(!session,'corrupt record rejected');
+  // Offline release checks
+  check(!$('release').open,'offline file controls start collapsed');
+  $('release').open=true;
   const uf2=new Uint8Array(512),dv=new DataView(uf2.buffer);
   [0x0a324655,0x9e5d5157,0x2000,0x1000,256,0,1,0xada52840,0x20040000,0x1009].forEach((word,i)=>dv.setUint32(i*4,word,true));
   dv.setUint32(508,0x0ab16f30,true);
@@ -313,6 +334,7 @@ TEST = """<script>
   uf2[120]=1;choose('manifest',manifest);choose('images',new File([uf2],file));await $('verify').onclick();
   check($('fileResult').textContent.includes('mismatch'),'browser hash failure');
   $('clear').click();check(!$('images').files.length&&!$('manifest').files.length&&!$('fileResult').textContent,'clear files');
+  // Shared final checks
   check(document.documentElement.scrollWidth<=innerWidth,'overflow');
   clearInterval(heartbeat);document.body.dataset.result='PASS '+passed;
 })().catch(e=>document.body.dataset.result='FAIL '+e.message);
@@ -322,7 +344,7 @@ if hosted:
     PAGE = (HERE.parent/"docs/index.html").read_text()
     # Keep the production script and its exact CSP hash. Trust only the two
     # additional test scripts in this in-memory fixture on loopback.
-    TEST = TEST[:TEST.index("  const uf2=new Uint8Array")] + TEST[TEST.index("  check(document.documentElement.scrollWidth"):]
+    TEST = TEST[:TEST.index("  // Offline release checks")] + TEST[TEST.index("  // Shared final checks"):]
     for snippet in (SETUP, TEST):
         js = snippet.removeprefix("<script>").removesuffix("</script>")
         h = base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()

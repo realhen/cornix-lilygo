@@ -10,7 +10,7 @@ Use either half of a Cornix LP independently, or both together, through a LilyGO
 
 **Already running this project's receiver firmware?** Open the [configurator](https://realhen.github.io/cornix-lilygo/) in desktop Chrome or Edge. Close Vial.rocks, select **Connect via USB**, then choose **Cornix Receiver**. Wait for **Live · USB**. Choose a profile, select **Save to receiver** and wait for storage readback and confirmation from both radios. Disconnect before opening Vial.rocks to remap keys, layers, encoders or macros. The dashboard can stay closed during normal use.
 
-**Trying it out?** The page starts in a simulated preview. No keyboard is required to explore the controls. The USB chooser is only opened by a click. Earlier firmware may support monitoring or the timer alone.
+The dashboard stays blank until it receives a live USB reading. Disconnecting clears the readings and hides the controls. Earlier firmware may support monitoring or the timer alone.
 
 **Starting from a stock keyboard?** This is experimental, independent firmware for the **standard LilyGO T-Dongle S3 with a 160×80 display and 16 MiB flash** and two **Cornix LP nRF52840** halves with compatible UF2 bootloaders. It replaces the original direct Bluetooth mode. The receiver cannot collect split events from stock halves. Read [the hardware checks, backup steps and build guide](BUILD.md) before flashing. You need your own private set of three matching applications. There is no universal firmware download.
 

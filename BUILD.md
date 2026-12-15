@@ -79,7 +79,7 @@ esptool --chip esp32s3 --port "$PORT" --after watchdog-reset write-flash \
   0x10000 "$RELEASE/cornix-lilygo-receiver.app.bin"
 ```
 
-Wait for write verification. Unplug for five seconds and reinsert normally. Approve the USB accessory if prompted. Confirm **USB OK** and **Cornix Receiver**. A simulated display on the web page is not evidence of a connected device.
+Wait for write verification. Unplug for five seconds and reinsert normally. Approve the USB accessory if prompted. Confirm **USB OK** and **Cornix Receiver**. The configurator shows readings only after a successful USB connection.
 
 Connect the right half alone by USB, double-tap reset and verify its UF2 volume against your records. Copy only the personalized **cornix-right.uf2** to that drive. Wait for it to finish and reboot. Switch the half on and unplug its cable. On the running LilyGO, hold BOOT until **PAIRING** appears, then release and tap J. Verify **LINKED** and typing on battery. Repeat with **cornix-left.uf2** on the left half. Use a separate keyboard until both are working. If a drive ejects during a copy, verify what was installed before retrying.
 
