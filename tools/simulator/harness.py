@@ -1,5 +1,6 @@
 import asyncio
 import os
+import shutil
 import socket
 import sys
 from pathlib import Path
@@ -210,6 +211,18 @@ async def main():
                     done = "rejected"
                 if (out / done).exists():
                     await asyncio.sleep(1.4)
+                    if os.environ["CASE"] == "display":
+                        await asyncio.wait_for(button.wait(), 15)
+                        await asyncio.sleep(1)
+                        for name in ("palette", "battery"):
+                            shutil.copyfile(out / "panel.png", out / (name + ".png"))
+                            button = await asyncio.create_subprocess_exec(
+                                sys.executable, "-u", "upstream/tools/cosim-tcp.py",
+                                str(usb), "press", "--pin", "0", "--ms", "180",
+                            )
+                            if await asyncio.wait_for(button.wait(), 20):
+                                raise RuntimeError("BOOT press failed")
+                            await asyncio.sleep(2)
                     break
                 await asyncio.sleep(0.25)
         finally:

@@ -8,6 +8,6 @@ trap 'rm -rf -- "$scratch"' EXIT
 lab="$scratch/lab"
 python3 build.py "$lab" "$@"
 python3 install.py "$lab"
-for scenario in typing wrong-key hold sleep; do
+for scenario in typing display wrong-key hold sleep; do
     python3 run.py "$lab" "$scenario"
 done

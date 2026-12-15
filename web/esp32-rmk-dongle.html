@@ -124,6 +124,28 @@ input::file-selector-button{font-size:13px;padding:7px 10px;margin-right:8px}
  #fields label{font-size:12px}
 }
 
+#dashboard.themed{color:var(--ink);background:var(--paper)}
+#dashboard.themed :is(#summary,.totals){background:var(--screen)}
+#dashboard.themed #showDetails{background:var(--paper);border-color:var(--edge)}
+#dashboard.themed :is(.bad,.warn){color:var(--gold)}
+.displayGrid{display:grid;grid-template-columns: minmax(240px,.9fr) minmax(345px,1.1fr);gap:26px;align-items:center;margin-top:15px}
+.lcd{padding:10px;border:1px solid #49555e;border-radius:11px;background:#090e11;box-shadow:0 3px 10px #0002}
+#lcd{display:block;width:100%;height:auto;image-rendering:pixelated}
+.previewPane{min-width:0}
+.previewPane>.row{margin-top:10px;color:var(--muted)}
+.previewPane button{font-size:12px;padding:5px 9px}
+.previewPane button[aria-pressed=true]{border-color:var(--mint);color:var(--mint)}
+#palettePreset{min-width:130px;padding:6px 12px}
+#colors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;margin:12px 0}
+#colors label{display:flex;align-items:center;gap:7px;border-radius:7px;background:#111c21;padding:6px 8px;cursor:pointer;font-size:13px}
+#colors input{appearance:none;border:1px solid #ffffff4d;border-radius:5px;width:24px;height:24px;padding:0;cursor:pointer;overflow:hidden;background:none}
+#colors input::-webkit-color-swatch-wrapper{padding:0}
+#colors input::-webkit-color-swatch{border:none}
+#colors code{margin-left:auto;color:var(--muted);font:11px var(--mono)}
+.displaySave{justify-content:end;gap:6px}#historyCsv{margin-right:auto}.displaySave button{font-size:13px;padding:8px 10px}
+@media(max-width:790px){.displayGrid{grid-template-columns:1fr;gap:18px}.previewPane{width:100%;max-width:440px;margin:auto}}
+@media(max-width:460px){#colors{gap:6px}#colors label{padding:6px;font-size:12px;gap:5px}#colors code{font-size:10px}#colors input{width:21px;height:21px}}
+@media(max-width:370px){#colors code{display:none}}
 </style>
 </head>
 <body><main>
@@ -168,6 +190,20 @@ input::file-selector-button{font-size:13px;padding:7px 10px;margin-right:8px}
 <div class="row pad mono muted" id="toolbar"><span id="versions"></span><span id="uptime"></span></div>
 </div>
 </section>
+<section id="display" class="pad" hidden aria-label="Receiver display">
+<div class="row"><h2>Receiver display</h2><span id="paletteNote" class="small" role="status"></span></div>
+<div class="displayGrid">
+<div class="previewPane">
+<div class="lcd"><canvas id="lcd" width="160" height="80" aria-label="LilyGO color preview"></canvas></div>
+<div class="row small"><span>160 × 80 · RGB565</span><div class="actions"><button id="viewStatus" aria-pressed="true">Status</button><button id="viewGraph" aria-pressed="false">Battery</button></div></div>
+</div>
+<div>
+<div class="row"><label for="palettePreset" class="small">Palette</label><select id="palettePreset"></select></div>
+<div id="colors"></div>
+<div class="actions displaySave"><button id="historyCsv">Export history</button><button id="undoColors">Reset</button><button class="primary" id="saveColors">Save colors</button></div>
+</div>
+</div>
+</section>
 <section id="trial" class="row pad" aria-label="Sleep and wake verification">
 <div class="actions"><h2>Sleep → wake</h2><span id="trialState" role="status"></span><span id="trialDetail" class="small"></span></div>
 <button id="resetTrial">Restart check</button>
@@ -182,7 +218,7 @@ input::file-selector-button{font-size:13px;padding:7px 10px;margin-right:8px}
 </div>
 <div class="actions"><button id="verify">Check files</button><button id="clear">Clear files</button></div>
 <div role="status" id="fileResult"></div>
-<p class="small">Use the LilyGO app image only. This local check verifies file integrity and structure. It cannot verify the publisher or install firmware.</p>
+<p class="small">The history feature also needs a compatible partition table. This check covers the app and halves only. It cannot verify the publisher or install firmware.</p>
 </details>
 </main><script>
 'use strict';
@@ -253,7 +289,7 @@ function modeMask(t,c){
 }
 
 function request(kind){
-  requireValue(['X','T','B','S','P'].includes(kind),'Unsupported read.');
+  requireValue(['X','T','B','S','P','D','H'].includes(kind),'Unsupported read.');
   const packet=new Uint8Array(32);
   packet.set([2,240,67,78,kind.charCodeAt(0),63]);
   return packet;
@@ -264,6 +300,28 @@ function decode(kind,v,expect=request(kind)){
   // Older RMK handlers echo unknown read subcommands unchanged.
   if(expect[0]===2&&kind!=='X'&&expect.every((b,i)=>u(i)===b))return null;
   requireValue(expect.subarray(0,5).every((b,i)=>u(i)===b)&&u(5)===49,'Wrong or stale CN'+kind+'1 reply.');
+  if(kind==='D'){
+    if(u(6)===3&&expect[0]===2)return false;
+    requireValue(!u(6),['','Invalid palette.','Palette storage failed.','Display is starting.','Saved palette changed.'][u(6)]||'Palette error.');
+    const data=Array.from({length:14},(_,i)=>u(i+8));
+    requireValue(!u(7)&&h(22)===crc16(data)&&!d(24)&&!d(28),'Invalid palette readback.');
+    return Array.from({length:7},(_,i)=>v.getUint16(8+2*i));
+  }
+  if(kind==='H'){
+    const status=u(6),next=d(8);
+    requireValue([0,1,3].includes(status),'History read failed.');
+    if(status)return {status,next};
+    const id=new DataView(expect.buffer,expect.byteOffset,32).getUint32(6,true);
+    const data=Array.from({length:18},(_,i)=>u(i+12));
+    requireValue(d(12)===(id===0xffffffff?next-1:id)&&h(30)===crc16(data),'History checksum failed.');
+    const sides=[20,25].map(at=>{
+      const raw=h(at)&8191,filtered=h(at+2),level=u(at+4),flags=h(at)>>13&3;
+      if(!raw&&!filtered&&level===255&&!flags)return null;
+      requireValue(raw>=2500&&raw<=4600&&filtered>=2400&&filtered<=4700&&level<=100,'Invalid battery record.');
+      return {raw,filtered,level,usb:flags&1,charging:flags>>1};
+    });
+    return {status,next,index:d(12),seconds:d(16),start:!!(h(20)&32768),sleep:!!(h(25)&32768),sides,mv:sides.map(side=>side?.filtered||0)};
+  }
   if(kind==='S'){
     requireValue(u(7)===0,['','Invalid timer command.','Storage check failed.','Timer is starting.','Another dashboard changed the settings.'][u(7)]||'Unknown timer response.');
     const batteries=[u(11),u(12)];
@@ -584,7 +642,7 @@ function timerPanel(s){
   chooser.value=settings?String(draft||settings.minutes):'';
   chooser.disabled=!canEdit||busy;
   $('save').disabled=!canEdit||busy||!draft||draft===settings.minutes;
-  $('save').textContent=busy?'Saving…':'Save to receiver';
+  $('save').textContent=busy&&!session?.savingPalette?'Saving…':'Save to receiver';
   const left=settings?.remaining;
   const clock=settings?String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0'):'—';
   set('count',s.x.sleep?'Zzz':clock);
@@ -648,6 +706,267 @@ $('save').onclick=async()=>{
   }
 };
 
+// Packed color words match the ST7735. The preview uses the receiver's 5×7 font.
+const paletteNames=['Glacier','Solar','Orchid','Paper','Carbon','Classic'];
+const palettes=[[33, 4622, 65535, 51007, 26495, 65132, 17233], [2080, 20897, 65468, 65269, 65224, 64720, 29317], [2083, 18765, 65535, 59071, 64861, 65262, 29362], [65535, 46751, 165, 8650, 401, 32896, 33974], [0, 16904, 65535, 65535, 65535, 65066, 27469], [2145, 4322, 61373, 38195, 36661, 65070, 10758]];
+const lcdFont={"A":[14,17,17,31,17,17,17],"B":[30,17,17,30,17,17,30],"C":[15,16,16,16,16,16,15],"D":[30,17,17,17,17,17,30],"E":[31,16,16,30,16,16,31],"F":[31,16,16,30,16,16,16],"G":[15,16,16,23,17,17,15],"H":[17,17,17,31,17,17,17],"I":[31,4,4,4,4,4,31],"J":[7,2,2,2,18,18,12],"K":[17,18,20,24,20,18,17],"L":[16,16,16,16,16,16,31],"M":[17,27,21,21,17,17,17],"N":[17,25,21,19,17,17,17],"O":[14,17,17,17,17,17,14],"P":[30,17,17,30,16,16,16],"Q":[14,17,17,17,21,18,13],"R":[30,17,17,30,20,18,17],"S":[15,16,16,14,1,1,30],"T":[31,4,4,4,4,4,4],"U":[17,17,17,17,17,17,14],"V":[17,17,17,17,17,10,4],"W":[17,17,17,21,21,21,10],"X":[17,17,10,4,10,17,17],"Y":[17,17,10,4,4,4,4],"Z":[31,1,2,4,8,16,31],"0":[14,17,19,21,25,17,14],"1":[4,12,4,4,4,4,14],"2":[14,17,1,2,4,8,31],"3":[30,1,1,6,1,1,30],"4":[2,6,10,18,31,2,2],"5":[31,16,16,30,1,1,30],"6":[6,8,16,30,17,17,14],"7":[31,1,2,4,8,8,8],"8":[14,17,17,14,17,17,14],"9":[14,17,17,15,1,2,12],"%":[25,25,2,4,8,19,19],"/":[1,1,2,4,8,16,16],"-":[0,0,0,31,0,0,0],".":[0,0,0,0,0,12,12],"+":[0,4,4,31,4,4,0],":":[0,12,12,0,12,12,0]};
+const colorRoles=['Background','Panel','Text','Secondary','Accent','Warning','Divider'];
+function rgb565(hex){
+  const n=parseInt(hex.slice(1),16);
+  return (n>>8&63488)|(n>>5&2016)|(n>>3&31);
+}
+function hex565(word){
+  const r=word>>11,g=word>>5&63,b=word&31;
+  return '#'+[r<<3|r>>2,g<<2|g>>4,b<<3|b>>2].map(x=>x.toString(16).padStart(2,'0')).join('');
+}
+function colorBytes(words){
+  return words.flatMap(n=>[n>>8,n&255]);
+}
+function palettePacket(words,base){
+  const packet=new Uint8Array(32),data=colorBytes(words);
+  const tag=crc16(data),old=crc16(colorBytes(base));
+  packet.set([3,240,67,78,68,33,80,49,...data,tag&255,tag>>8,old&255,old>>8]);
+  return packet;
+}
+function previewDisplay(p,s){
+  const ctx=$('lcd').getContext('2d'),colors=p.draft.map(hex565);
+  function rect(x,y,w,h,ink){ctx.fillStyle=colors[ink];ctx.fillRect(x,y,w,h)}
+  function label(x,y,str,ink){
+    for(const ch of str){
+      lcdFont[ch]?.forEach((bits,j)=>{
+        for(let i=0;i<5;i++)if(bits&(16>>i))rect(x+i,y+j,1,1,ink);
+      });
+      x+=6;
+    }
+  }
+  rect(0,0,160,80,0);
+  const graph=p.graph, x=s.x;
+  label(graph?7:8,graph?5:6,graph?'BATTERY':'CORNIX LP',4);
+  label(graph?104:117,graph?5:6,graph?'5M / DOT':'USB OK',3);
+  rect(graph?7:8,graph?16:17,graph?146:144,1,6);
+  for(let i=0;i<2;i++){
+    const ready=(s.b?.ready??x.sub)&(1<<i),sample=s.power?.[i]?.sample;
+    const v=ready&&sample?.age<95?sample:null;
+    const pct=(v?v.level+'%':ready||graph?'--':'').padStart(4);
+    const name=i?'RIGHT':'LEFT';
+    if(graph){
+      const y=20+i*28,ink=i?5:4;
+      label(7,y+2,name[0],ink);label(18,y+2,pct,2);
+      label(7,y+14,v?(v.filtered/1000).toFixed(3)+'V':'  --',3);
+      rect(48,y,105,24,1);
+      const values=p.points.map(r=>r?.mv[i]||0).slice(-100);
+      const data=values.filter(Boolean);
+      if(!data.length){
+        label(61,y+8,p.historyNote||'NO DATA',3);
+        continue;
+      }
+      const min=Math.min(...data),max=Math.max(...data),span=Math.max(50,max-min);
+      const top=Math.floor((min+max+span)/2);
+      let prev=null;
+      values.forEach((mv,k)=>{
+        if(!mv){prev=null;return}
+        const h=2+Math.floor((top-mv)*19/span);
+        rect(151-values.length+k,y+Math.min(h,prev??h),1,1+Math.abs(h-(prev??h)),ink);
+        prev=h;
+      });
+    }else{
+      const y=21+i*23;
+      const state=!ready?(x.link&(1<<i)?'SYNC':'NO LINK'):v?.usb?(v.charging?'CHARGE':'USB'):v?.charging?'CHECK':'LINKED';
+      const ink=['LINKED','CHARGE','USB'].includes(state)?4:5;
+      rect(7,y,146,20,1);label(13,y+7,name,2);rect(59,y+8,4,4,ink);
+      label(69,y+7,state,ink);label(126,y+7,pct,!v?3:lowBattery[i]?5:2);
+    }
+  }
+  if(graph)return;
+  label(8,70,x.window?'PAIRING '+x.window+'S':x.sleep?'SLEEP':'L0 BASE',3);
+  if(!s.settings||!x.sub||x.sleep||x.window)return;
+  const {minutes,remaining}=s.settings,ink=remaining<=30?5:4;
+  const sectors=Math.ceil(remaining*32/(minutes*60));
+  const arc=[[1,2,0,0,0,0],[1,2,3,4,0,0],[0,0,4,5,5,0],[0,0,0,5,6,0],[0,0,0,0,7,7],[0,0,0,0,8,8]];
+  for(let j=0;j<6;j++)for(let i=0;i<6;i++){
+    if(!arc[j][i])continue;
+    let a=6+i,b=j;
+    for(let q=0;q<4;q++){
+      rect(107+a,67+b,1,1,8*q+arc[j][i]<=sectors?ink:6);
+      [a,b]=[11-b,a];
+    }
+  }
+  label(123,70,[Math.floor(remaining/60),remaining%60].map(v=>String(v).padStart(2,'0')).join(':'),ink);
+}
+function applyDashboardColors(words){
+  const card=$('dashboard');
+  card.classList.toggle('themed',!!words);
+  ['--screen','--paper','--ink','--muted','--mint','--gold','--edge'].forEach((name,i)=>{
+    if(words)card.style.setProperty(name,hex565(words[i]));
+    else card.style.removeProperty(name);
+  });
+}
+function showDisplay(){
+  const p=session?.palette;
+  applyDashboardColors(p?.base);
+  $('display').hidden=!p||!current;
+  if(!p||!current)return;
+  $('historyCsv').textContent=p.download?'Cancel '+(p.download.total?Math.floor(p.download.rows.length*100/p.download.total)+'%':'export'):'Export history';
+  $('historyCsv').disabled=!!session.saving;
+  const changed=!sameConfig(p.base,p.draft);
+  const invalid=p.draft.slice(2,6).some(c=>p.draft.slice(0,2).includes(c));
+  const luminance=word=>hex565(word).slice(1).match(/../g).reduce((sum,h,i)=>{
+    const x=parseInt(h,16)/255;
+    return sum+[.2126,.7152,.0722][i]*(x<=.04045?x/12.92:((x+.055)/1.055)**2.4);
+  },0);
+  const light=p.draft.map(luminance);
+  const dim=light.slice(2,6).some(a=>light.slice(0,2).some(b=>(Math.max(a,b)+.05)/(Math.min(a,b)+.05)<3));
+  const busy=!!session.saving;
+  const selected=palettes.findIndex(a=>sameConfig(a,p.draft));
+  $('palettePreset').value=String(selected);
+  $('palettePreset').disabled=busy;
+  p.draft.forEach((word,i)=>{
+    const input=$('color'+i),value=hex565(word);
+    if(document.activeElement!==input||rgb565(input.value)!==word)input.value=value;
+    input.disabled=busy;
+    input.nextElementSibling.textContent=value;
+  });
+  $('saveColors').disabled=busy||!changed||invalid||p.conflict;
+  $('undoColors').disabled=busy||!(changed||p.conflict);
+  set('paletteNote',p.conflict?'Palette changed on receiver. Reset to reload.':invalid?'Separate text and status colors from both backgrounds.':p.note||(dim?'Low contrast':changed?'Unsaved changes':''),invalid||dim||p.conflict?'warn small':'good small');
+  $('viewGraph').setAttribute('aria-pressed',String(p.graph));
+  $('viewStatus').setAttribute('aria-pressed',String(!p.graph));
+  previewDisplay(p,current.trial.last);
+}
+paletteNames.forEach((name,i)=>$('palettePreset').add(new Option(name,i)));
+$('palettePreset').add(new Option('Custom',-1));
+$('palettePreset').lastElementChild.disabled=true;
+colorRoles.forEach((role,i)=>{
+  const label=document.createElement('label'),input=document.createElement('input');
+  input.type='color';input.id='color'+i;input.setAttribute('aria-label',role);
+  input.oninput=()=>{
+    const p=session?.palette;if(!p||session.saving)return;
+    p.draft[i]=rgb565(input.value);p.note='';showDisplay();
+  };
+  label.append(role,document.createElement('code'));
+  label.prepend(input);$('colors').append(label);
+});
+$('palettePreset').onchange=()=>{
+  const p=session?.palette,words=palettes[+$('palettePreset').value];
+  if(p&&words&&!session.saving){p.draft=words.slice();p.note='';showDisplay()}
+};
+$('undoColors').onclick=()=>{
+  const p=session?.palette;
+  if(p&&!session.saving){p.draft=p.base.slice();p.conflict=false;p.note='';showDisplay()}
+};
+function selectPreview(graph){
+  const s=session,p=s?.palette;if(!p||s.saving)return;
+  p.graph=graph;
+  if(graph){p.refresh=0;if(!p.points.length)p.historyNote='LOADING'}
+  showDisplay();
+  if(graph&&!s.busy)poll(s);
+}
+$('viewStatus').onclick=()=>selectPreview(false);
+$('viewGraph').onclick=()=>selectPreview(true);
+function updateColors(s,words){
+  const p=s.palette;
+  if(!p)s.palette={base:words,draft:words.slice(),graph:false,points:[],refresh:0};
+  else if(!sameConfig(p.base,words)){
+    p.conflict=!sameConfig(p.base,p.draft);
+    if(!p.conflict)p.draft=words.slice();
+    p.base=words;p.note='';
+  }
+}
+// Use session-relative timestamps. The receiver has no battery-backed clock.
+function historyCsv(rows){
+  const fields=['raw_mv','filtered_mv','percent','usb','charging'];
+  const header=['sequence','session','uptime_s','sleep',...['left','right'].flatMap(name=>fields.map(f=>name+'_'+f))];
+  let sessionNumber=0;
+  return [header.join(','),...rows.map(r=>{
+    if(!sessionNumber||r.start)sessionNumber++;
+    return [r.index,sessionNumber,r.seconds,+r.sleep,...r.sides.flatMap(v=>
+      v?[v.raw,v.filtered,v.level,v.usb,v.charging]:['','','','',''])].join(',');
+  })].join('\r\n')+'\r\n';
+}
+$('historyCsv').onclick=()=>{
+  const s=session,p=s?.palette;
+  if(!p||s.saving)return;
+  p.download=p.download?null:{rows:[],cursor:0xffffffff};
+  p.note='';showDisplay();if(!s.busy)poll(s);
+};
+async function exportChunk(s,valid){
+  const p=s.palette,job=p?.download;
+  if(!job)return;
+  const start=Date.now();
+  for(let i=0;i<64&&Date.now()-start<500&&valid()&&!s.saving&&job===p.download;i++){
+    const packet=request('H');
+    new DataView(packet.buffer).setUint32(6,job.cursor,true);
+    const r=await read(s,'H',packet);
+    if(!valid()||job!==p.download)return;
+    if(!r||r.status===3||!r.next){
+      p.note=r?.status===3?'History storage unavailable.':'No samples yet.';
+      p.download=null;return;
+    }
+    if(!job.total){
+      job.total=Math.min(r.next,26112);
+      job.cursor=r.next-1;
+      job.oldest=r.next-job.total;
+    }
+    if(!r.status)job.rows.push(r);
+    if(job.cursor--===job.oldest){
+      p.download=null;
+      const url=URL.createObjectURL(new Blob([historyCsv(job.rows.reverse())],{type:'text/csv'}));
+      const a=document.createElement('a');a.href=url;a.download='receiver-battery-history.csv';a.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+      p.note=job.rows.length+' samples exported';return;
+    }
+  }
+}
+async function loadTrace(s,valid){
+  const p=s.palette;
+  if(!p?.graph||Date.now()<p.refresh)return;
+  // Read a bounded chunk between normal live updates. Do not block typing or a settings save.
+  for(let i=0;i<12&&valid()&&!s.saving&&p.graph;i++){
+    const seq=p.cursor??0xffffffff,packet=request('H');
+    new DataView(packet.buffer).setUint32(6,seq,true);
+    const r=await read(s,'H',packet);
+    if(!valid())return;
+    if(!r||r.status===3){p.historyNote='LOG OFF';p.points=[];p.refresh=Date.now()+30000;return}
+    if(seq===0xffffffff){
+      if(r.next===p.next){p.refresh=Date.now()+30000;return}
+      p.next=r.next;p.points=[];
+    }
+    if(r.next&&p.points.length<100){
+      p.points.unshift(r.status?null:r);
+      if(r.start)p.points.unshift(null);
+    }
+    const index=seq===0xffffffff?r.next-1:seq;
+    p.historyNote='';
+    if(index<=0||p.points.length>=100){p.cursor=null;p.refresh=Date.now()+30000;return}
+    p.cursor=index-1;
+  }
+}
+$('saveColors').onclick=async()=>{
+  const s=session,p=s?.palette;
+  if(!p||s.saving||!current||document.hidden||$('saveColors').disabled)return;
+  const generation=s.generation,words=p.draft.slice(),packet=palettePacket(words,p.base);
+  const valid=()=>session===s&&s.generation===generation&&current&&!document.hidden&&s.device.opened;
+  s.saving=s.savingPalette=true;clearTimeout(s.timer);showDisplay();timerPanel(current.trial.last);
+  try{
+    if(s.busy)await new Promise(done=>s.drained=done);
+    if(!valid()||Date.now()-s.at>gapLimit||p.conflict)return;
+    const ack=await read(s,'D',packet);
+    if(!valid())return;
+    requireValue(sameConfig(ack,words),'Palette acknowledgement differed.');
+    const check=await read(s,'D');
+    if(!valid())return;
+    requireValue(sameConfig(check,words),'Palette readback differed.');
+    p.base=check;p.note='Saved and verified';
+  }catch(err){if(session===s)stop(err.message+' Palette change unconfirmed.'+again)}
+  finally{
+    s.saving=s.savingPalette=false;
+    if(session===s&&!document.hidden){
+      if(current){timerPanel(current.trial.last);showDisplay()}
+      s.timer=setTimeout(()=>poll(s),current?1000:0);
+    }
+  }
+};
+
 function render(trial){
   const s=trial.last,{x,t,b}=s;
   current={trial,source:'live'};
@@ -680,10 +999,15 @@ function render(trial){
   set('trialDetail',detail);
   $('resetTrial').disabled=!t;
   $('readings').hidden=false;
+  showDisplay();
   $('export').hidden=$('export').disabled=false;
 }
 function clearLive(mode){
   lowBattery.fill(false);
+  applyDashboardColors(null);
+  $('display').hidden=true;
+  $('lcd').getContext('2d').clearRect(0,0,160,80);
+  if(session)session.palette=null;
   current=null;editor=null;
   if(session){session.trial=null;session.draft=0;session.notice=''}
   $('readings').hidden=true;
@@ -767,6 +1091,16 @@ async function poll(s){
       if(!valid())return;
       settings=s.settings===false?null:await read(s,'S');
       if(!valid())return;
+      if(x.power&&s.displaySupported!==false){
+        const colors=await read(s,'D');
+        if(!valid())return;
+        s.displaySupported=colors!==null;
+        if(colors)updateColors(s,colors);
+        else s.palette=null;
+        if(s.palette?.download)await exportChunk(s,valid);
+        else await loadTrace(s,valid);
+        if(!valid())return;
+      }else if(!x.power)s.palette=null;
       power=x.power?await read(s,'P'):null;
       if(!valid())return;
       requireValue(!x.power||power,'Missing power telemetry.');
@@ -789,7 +1123,7 @@ async function poll(s){
     if(session===s)stop(err.message+again);
   }finally{
     s.busy=false;s.drained?.();s.drained=null;
-    if(session===s&&!s.saving&&!document.hidden)s.timer=setTimeout(()=>poll(s),generation===s.generation?1300:0);
+    if(session===s&&!s.saving&&!document.hidden)s.timer=setTimeout(()=>poll(s),generation!==s.generation?0:s.palette?.download?20:s.palette?.graph&&s.palette.cursor!=null?80:1300);
   }
 }
 $('connect').onclick=async()=>{

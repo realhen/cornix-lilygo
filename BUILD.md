@@ -93,17 +93,17 @@ After both links work, test each side alone, then left Shift with right-hand let
 
 ### Updating an existing standard Cornix set
 
-The USB product name is **ESP32 RMK Dongle**. The VID, PID, Vial identity and storage layout are unchanged. Back up the devices and export your Vial layout first. Use your original private addresses and bonds for all three images. If you cannot recover those credentials, keep your previous firmware.
+The USB product name is **ESP32 RMK Dongle**. The VID, PID, Vial identity and settings address are unchanged. Battery history adds a partition. Back up the devices and export your Vial layout first. Use your original private addresses and bonds for all three images. If you cannot recover those credentials, keep your previous firmware.
 
-1. Update the receiver first. If the bootloader and partition map match, write only the personalized `esp32-rmk-dongle.app.bin` at `0x10000`. Keep the existing bootloader, partition table and settings. The receiver accepts the previous battery messages.
-2. For voltage and charging diagnostics, install the matching left and right UF2s on their respective halves. The new halves send an extended power message that older receivers do not understand. A receiver-only rename does not provide these readings.
+1. Compare the existing table against the new [partition map](firmware/receiver/partitions.csv). The standard 16 MiB receiver reserves a 512 KiB battery journal at `0xe80000` through `0xefffff`. It leaves RMK settings at `0xf00000`. Before the first upgrade, verify a fresh complete backup and confirm the new region is unused. Enabling this log repurposes that space and eventually erases it. If the previous table lacks this partition and is otherwise compatible, update the verified build's table at `0x8000` and the personalized receiver app at `0x10000` together, retaining the working bootloader and settings. Never mass erase or write the merged inspection file. Check the table independently of the app manifest. Keep the original full backup for rollback.
+2. With an already matching table only the app needs updating. On the older table the new app can save colors but shows **LOG OFF** and skips history writes. Cornix LP halves that already provide raw voltage and USB status require no changes. Earlier halves need their matching power-telemetry update for voltage history.
 3. Verify independent typing and cross-half modifiers. Plug each half into USB separately and check its supply indicators and voltage in the configurator. The charge signal can change before the next 30-second voltage sample.
 
 The [experimental single-keyboard build](tools/dongle/README.md) uses a separate owner directory and builder. Keep its firmware set separate.
 
 ### Pairing and recovery
 
-On the running receiver, hold BOOT for three seconds to open a 30-second enrollment window. A short tap changes the display theme. The receiver requires the pre-provisioned secret for each side. Matching an advertised BLE address alone cannot enroll another keyboard. These files are sensitive even after installation. There is no forward secrecy or protection against extraction from readable flash. Use a trusted USB host and never publish a personalized build, dump or bond file.
+On the running receiver, hold BOOT for three seconds to open a 30-second enrollment window. A short tap switches between the status and voltage screens. The receiver requires the pre-provisioned secret for each side. Matching an advertised BLE address alone cannot enroll another keyboard. These files are sensitive even after installation. There is no forward secrecy or protection against extraction from readable flash. Use a trusted USB host and never publish a personalized build, dump or bond file.
 
 For another release of the same set, reuse the original addresses and key directory. In a fresh checkout, repeat preparation with the same `PRIVATE`, build, then omit `--create` from personalization. Check the release, previously installed app, partition table and saved settings before an upgrade. Only use app-only writes at `0x10000` when the existing bootloader, table, storage and half protocol are compatible. Changing dashboard settings does not require a firmware build.
 

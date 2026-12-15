@@ -2,7 +2,7 @@
 
 Run this before flashing a change to the standard Cornix LP firmware. No keyboard, USB device, Bluetooth adapter or owner credentials are needed. The simulator uses local sockets and dynamically translated ARM instructions.
 
-## Run all four scenarios
+## Run all five scenarios
 
 Start in the repository root with the [firmware toolchain](../../BUILD.md#toolchain) installed and the espup environment sourced. Use Python 3.13 in a virtual environment. The installer knows the Espressif 1.5.0 archives for Apple Silicon and Linux x86-64 and ARM64. The reference run used Apple Silicon.
 
@@ -16,6 +16,7 @@ The command snapshots the current contents of Git-tracked files, including edits
 | Scenario | What must happen |
 | --- | --- |
 | `typing` | Both halves enroll using disposable keys. Left A, left Shift with right Y and right J produce eight exact USB keyboard reports including releases. Vial v6 returns the full matching keymap definition. ADC conversion, link status and the display match the reference. |
+| `display` | Write and verify a custom palette over simulated USB, reject invalid and stale edits, read a checksummed voltage record and tap BOOT twice. Compare the captured status and battery screens with the reviewed pixels. |
 | `wrong-key` | A one-bit error introduced in the right controller's long-term key reply causes a MIC failure before GATT setup. The left half still synchronizes. |
 | `hold` | Left Shift stays down across a one-minute idle timer. After 62 emulated seconds the receiver must still be active. Right Y must include Shift. The release sequence must match. |
 | `sleep` | Both links change from 15 ms / 49 skips / 3 s timeout to 50 ms / 99 skips / 11 s timeout after one quiet minute. Right J wakes the keyboard, left A follows, and both virtual controllers confirm 15 ms again. All 12 reports must arrive. |
@@ -29,6 +30,7 @@ LAB="$(mktemp -d)/lab"
 python3 tools/simulator/build.py "$LAB"
 python3 tools/simulator/install.py "$LAB"
 python3 tools/simulator/run.py "$LAB" typing
+python3 tools/simulator/run.py "$LAB" display
 python3 tools/simulator/run.py "$LAB" wrong-key
 python3 tools/simulator/run.py "$LAB" hold
 python3 tools/simulator/run.py "$LAB" sleep
@@ -36,7 +38,7 @@ python3 tools/simulator/run.py "$LAB" sleep
 
 For a cached build, pass `--archive /path/to/rmk.tar.gz --boot /path/to/bootloader.bin` to the builder or wrapper. These inputs go through the ordinary firmware digest checks. The installer accepts `--binary` and `--tools` for the corresponding Espressif release and source tarballs. Set `CARGO_NET_OFFLINE=true` only with populated caches.
 
-Under `$LAB/runs`, inspect the matching log and scenario directory. `arm.json` records each half's GPIO, ADC, authentication and ATT counts. `keys.json` holds the received HID bytes. USB readbacks include `status.json`, `held.json`, `asleep.json` and `awake.json` as applicable. Compare `panel.png` and `sleep.png` before accepting any intentional change to the reference pixel hashes. The changing countdown region is excluded. A successful run writes `result.txt`.
+Under `$LAB/runs`, inspect the matching log and scenario directory. `arm.json` records each half's GPIO, ADC, authentication and ATT counts. `keys.json` holds the received HID bytes. USB readbacks include `status.json`, `held.json`, `asleep.json` and `awake.json` as applicable. Compare `panel.png`, `palette.png`, `battery.png` and `sleep.png` before accepting any intentional change to the reference pixel hashes. The changing countdown region is excluded. A successful run writes `result.txt`.
 
 ## Enable automatic PR checks
 

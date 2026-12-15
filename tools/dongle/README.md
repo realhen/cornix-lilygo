@@ -17,7 +17,7 @@ For an existing experimental set, update the **receiver first**, then build both
 | Start with no pairing record | Open a 30-second enrollment window once. |
 | Turn on a compatible keyboard | The first half that proves ownership selects the pair. Its sibling can join later. |
 | Sleep, switch off either side or unplug the receiver | The same keyboard remains selected, including when both halves are offline. |
-| Tap BOOT while running | Cycle the display theme as on main. |
+| Tap BOOT while running | Cycle the six themes on this pinned experimental build. |
 | Release an interrupted hold | Keep the current pairing. |
 | Hold BOOT for five seconds after normal startup | Disconnect both halves, release held inputs, clear the keyboard selection and open pairing for 30 seconds. |
 | Let pairing expire | Stay unpaired until another five-second hold. Rebooting does not extend the window. |

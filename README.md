@@ -37,7 +37,13 @@ The dashboard shows measured voltage, filtered voltage, sample age and the last 
 
 The [experimental receiver](tools/dongle/README.md#keyboard-name-on-the-display) shows the connected model in the upper left. Pair a compatible Lily58 and the title changes to **LILY58**. The standard Cornix LP build keeps its fixed title.
 
-With the LilyGO already running, **tap BOOT** to cycle through Glacier, Solar, Orchid, Paper, Carbon and Classic. Glacier is the default. The color changes on release. Wait two seconds after your last tap before unplugging so the receiver can save your choice.
+On the standard receiver, **tap BOOT** to switch between Status and Battery. Every boot opens Status. A long hold still shows the pairing prompt. The experimental build uses a separate pinned revision and retains its earlier controls.
+
+In **Receiver display**, choose Glacier, Solar, Orchid, Paper, Carbon or Classic as a starting point. Click any of the seven swatches to create a custom palette. **Status** and **Battery** switch the 160×80 preview without changing the physical page. **Save colors** writes the palette to the receiver and checks the result. The live status card follows the saved colors. **Reset** discards unsaved edits. The panel uses RGB565, so some similar colors look identical. Existing preset selections carry over.
+
+The Battery screen plots filtered voltage for each side separately, newest at right. Each trace has its own vertical scale. One column represents a five-minute sample. Up to 100 columns cover about eight hours. The first sample is a single dot. Blank columns separate restarts and missing readings. **LOG OFF** indicates unavailable storage. See [updating the partition table](BUILD.md#updating-an-existing-standard-cornix-set).
+
+**Export history** downloads the retained samples as CSV. Keep this tab visible while exporting. The 512 KiB log holds about 90 days of continuous samples. Each row includes a sequence, power session, seconds since boot, sleep state, and both halves’ raw and filtered millivolts, estimated percentages, USB and charging flags. The receiver cannot measure time spent unplugged. Session numbers are relative to the export. Unplugging stops logging and preserves completed records. The log contains no keys or typed text, but it can reveal activity patterns. Keep it private.
 
 For pairing, use the hold time for your build in the table above. Start the hold with the dongle already running. Holding BOOT while plugging in the LilyGO enters the bootloader.
 

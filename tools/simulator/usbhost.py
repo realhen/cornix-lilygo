@@ -54,6 +54,27 @@ def wait_for_sleep(self):
     raise AssertionError("dual sleep missing")
 
 
+def display_check():
+    before = yield from request(b"\x02\xf0CND?")
+    assert before[5:8] == b"1\0\0"
+    colors = bytes.fromhex("0802 2906 ffff fefc f80f ffe0 83af")
+    crc = binascii.crc_hqx(colors, 65535).to_bytes(2, "little")
+    save = b"\x03\xf0CND!P1" + colors + crc + before[22:24]
+    bad = yield from request(save + b"\1")
+    assert bad[6] == 1 and bad[8:24] == before[8:24]
+    saved = yield from request(save)
+    assert saved[5:8] == b"1\0\0" and saved[8:24] == colors + crc
+    after = yield from request(b"\x02\xf0CND?")
+    assert after[5:] == saved[5:]
+    stale = yield from request(save)
+    assert stale[6] == 4
+    recent = yield from request(b"\x02\xf0CNH?" + bytes([255]) * 4)
+    assert recent[5:7] == b"1\0", recent.hex()
+    assert binascii.crc_hqx(recent[12:30], 65535) == int.from_bytes(recent[30:], "little")
+    assert recent[24] <= 100 and recent[29] <= 100
+    return {"colors": colors.hex(), "first": recent[12:].hex()}
+
+
 def diagnostics(name="status"):
     vial = yield from request(b"\xfe\x00")
     version = int.from_bytes(vial[:4], "little")
@@ -83,6 +104,8 @@ def diagnostics(name="status"):
         root = Path("standard")
         assert actual == json.loads((root / "firmware/receiver/vial.json").read_text())
         snapshots.update(definition_bytes=size, definition_matches=True)
+        if os.environ["CASE"] == "display":
+            snapshots["display"] = yield from display_check()
     print("USB READBACK", snapshots, flush=True)
     (out / (name + ".json")).write_text(json.dumps(snapshots, indent=2))
 

@@ -11,7 +11,7 @@ import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CASES = {"typing": 120, "sleep": 720, "hold": 720, "wrong-key": 120}
+CASES = {"display": 180, "typing": 120, "sleep": 720, "hold": 720, "wrong-key": 120}
 RELEASE = "0000000000000000"
 SHIFT = "0200000000000000"
 A = "0000040000000000"
@@ -28,7 +28,7 @@ def require(ok, message):
 # Reference pixels from the SPI output on the standard Cornix build. Ignore only
 # the live countdown at bottom right. The pinned esp-emu writer emits one IDAT
 # chunk with unfiltered RGB8 rows, so no external PNG decoder is needed.
-def check_display(path, asleep):
+def visible_pixels(path):
     png = path.read_bytes()
     require(
         png[12:24] == b"IHDR\0\0\0\xa0\0\0\0P" and png[37:41] == b"IDAT",
@@ -39,7 +39,11 @@ def check_display(path, asleep):
     visible = b"".join(
         pixels[y * 481 + 1 : y * 481 + 1 + (160 if y < 64 else 85) * 3] for y in range(80)
     )
-    digest = hashlib.sha256(visible).hexdigest()
+    return visible
+
+
+def check_display(path, asleep):
+    digest = hashlib.sha256(visible_pixels(path)).hexdigest()
     expected = (
         "1efd039bb7c36fde9e125581cc8913ae669b6ce00f75f35077f2a7e504a8278a"
         if asleep
@@ -87,7 +91,20 @@ def check(out, case, log):
     expected = SEQUENCE + ([J, RELEASE, A, RELEASE] if case == "sleep" else [])
     require(load("keys") == expected, "Unexpected USB keyboard reports")
     require(arm["steps"] == len(expected), "Incomplete matrix sequence")
-    check_display(out / "panel.png", False)
+    if case == "display":
+        require(load("status")["display"]["first"], "Missing history readback")
+        main = visible_pixels(out / "palette.png")
+        battery = visible_pixels(out / "battery.png")
+        require(main == visible_pixels(out / "panel.png"), "Second tap failed to restore status")
+        require(main != battery and main[:3] == battery[:3], "Missing battery page or lost palette")
+        require(hashlib.sha256(main).hexdigest() ==
+                "047e5b11b7af441a2517f579b9ad2c832c7544b7c2c11369272181b932f4c873",
+                "Custom palette does not match the reviewed status screen")
+        require(hashlib.sha256(battery).hexdigest() ==
+                "192bf5ccba2ef8f4438ad94f8bec60e541864b2349bcd089184092df3f99f180",
+                "Battery screen does not match the reviewed voltages and first samples")
+    else:
+        check_display(out / "panel.png", False)
     if case == "sleep":
         check_display(out / "sleep.png", True)
     for board in [left, right]:

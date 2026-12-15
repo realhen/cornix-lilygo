@@ -1,0 +1,50 @@
+--- a/rmk/src/cornix_idle.rs
++++ b/rmk/src/cornix_idle.rs
+@@ -42,5 +42,5 @@
+ };
+
+-fn crc(bytes: &[u8]) -> u16 {
++pub(crate) fn crc(bytes: &[u8]) -> u16 {
+     let mut c = 0xffffu16;
+     for &byte in bytes {
+--- a/rmk/src/cornix_commissioning.rs
++++ b/rmk/src/cornix_commissioning.rs
+@@ -37,4 +37,8 @@
+ #[cfg(feature = "split_usb_receiver")]
+ pub use window::*;
++
++#[cfg(feature = "split_usb_receiver")]
++#[path = "cornix_display.rs"]
++pub mod display;
+
+ #[cfg(feature = "split_usb_receiver")]
+--- a/rmk-macro/src/codegen/chip/flash.rs
++++ b/rmk-macro/src/codegen/chip/flash.rs
+@@ -136,5 +136,5 @@
+                     quote! {
+                         let storage_partition = ::rmk::storage::async_flash_wrapper(
+-                            ::esp_storage::FlashStorage::new(p.FLASH).multicore_auto_park()
++                            crate::journal::install(::esp_storage::FlashStorage::new(p.FLASH).multicore_auto_park())
+                         );
+                     }
+--- a/rmk/src/host/via/mod.rs
++++ b/rmk/src/host/via/mod.rs
+@@ -55,4 +55,18 @@
+     ) {
+         let command_id = report.output_data[0];
++        #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++        {
++            use crate::cornix_commissioning::display;
++            match &report.output_data[..6] {
++                b"\x02\xf0CND?" => { display::snapshot(&mut report.input_data, 0); return; }
++                b"\x03\xf0CND!" => {
++                    let result = display::save(&report.output_data).await;
++                    display::snapshot(&mut report.input_data, result);
++                    return;
++                }
++                b"\x02\xf0CNH?" => { display::history(&report.output_data, &mut report.input_data); return; }
++                _ => {}
++            }
++        }
+
+         // Caller pre-fills `input_data` from `output_data`, so individual arms
