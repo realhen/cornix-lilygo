@@ -6,6 +6,7 @@ const fn rgb565(rgb: u32) -> [u8; 2] {
     ((((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x07e0) | ((rgb >> 3) & 31)) as u16).to_be_bytes()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Palette {
     background: [u8; 2],
     panel: [u8; 2],
@@ -56,60 +57,61 @@ const PALETTES: [Palette; 6] = [
     ]),
 ];
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Theme(u8);
-
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Theme(Palette);
+impl Default for Theme {
+    fn default() -> Self {
+        Self(PALETTES[0])
+    }
+}
 impl Theme {
+    #[cfg(test)]
     pub fn next(self) -> Self {
-        Self((self.0 + 1) % PALETTES.len() as u8)
+        Self(PALETTES[(PALETTES.iter().position(|p| *p == self.0).unwrap() + 1) % PALETTES.len()])
     }
-
-    pub fn record(self) -> [u8; 3] {
-        [b'T', self.0, !self.0]
+    pub fn bytes(self) -> [u8; 14] {
+        let p = self.0;
+        [
+            p.background,
+            p.panel,
+            p.text,
+            p.secondary,
+            p.accent,
+            p.warning,
+            p.edge,
+        ]
+        .as_flattened()
+        .try_into()
+        .unwrap()
     }
-
+    pub fn from_bytes(b: [u8; 14]) -> Self {
+        let pair = |i: usize| [b[i], b[i + 1]];
+        Self(Palette {
+            background: pair(0),
+            panel: pair(2),
+            text: pair(4),
+            secondary: pair(6),
+            accent: pair(8),
+            warning: pair(10),
+            edge: pair(12),
+        })
+    }
     pub fn load(record: Option<&[u8]>) -> Self {
         match record {
-            Some([b'T', index, check]) if *index < PALETTES.len() as u8 && *check == !*index => {
-                Self(*index)
+            Some([b'T', index, check]) if *index < 6 && *check == !*index => {
+                Self(PALETTES[*index as usize])
+            }
+            Some(bytes)
+                if bytes.len() == 16
+                    && esp32_rmk_dongle_core::history::crc(&bytes[..14]).to_le_bytes()
+                        == bytes[14..] =>
+            {
+                Self::from_bytes(bytes[..14].try_into().unwrap())
             }
             _ => Self::default(),
         }
     }
 }
-
-/// Save only the final choice after browsing, and skip a full turn back to the saved theme.
-#[derive(Default)]
-pub struct ThemePicker {
-    pub current: Theme,
-    saved: Option<Theme>,
-    save_after: Option<u64>,
-}
-
-impl ThemePicker {
-    pub fn loaded(&self) -> bool {
-        self.saved.is_some()
-    }
-
-    pub fn restore(&mut self, record: Option<&[u8]>) {
-        self.current = Theme::load(record);
-        self.saved = Some(self.current);
-    }
-
-    pub fn cycle(&mut self, now: u64) {
-        self.current = self.current.next();
-        self.save_after = (self.saved != Some(self.current)).then_some(now + 2000);
-    }
-
-    pub fn take_save(&mut self, now: u64) -> Option<[u8; 3]> {
-        if now < self.save_after? {
-            return None;
-        }
-        self.save_after = None;
-        Some(self.current.record())
-    }
-}
-
 fn fill(row: &mut [u8], color: [u8; 2]) {
     for pixel in row.chunks_exact_mut(2) {
         pixel.copy_from_slice(&color);
@@ -271,7 +273,7 @@ impl Frame {
             theme,
             low,
         } = self;
-        let colors = &PALETTES[theme.0 as usize];
+        let colors = &theme.0;
         fill(row, colors.background);
         match y {
             6..=12 => {
@@ -321,5 +323,83 @@ impl Frame {
         {
             timer.draw(row, y, colors);
         }
+    }
+}
+
+/// Each trace has its own scale, with at least 50 mV of range to suppress ADC noise.
+pub fn battery_row(
+    frame: &Frame,
+    trace: &esp32_rmk_dongle_core::history::Trace,
+    enabled: bool,
+    y: usize,
+    row: &mut [u8; WIDTH * 2],
+) {
+    let c = &frame.theme.0;
+    fill(row, c.background);
+    match y {
+        5..=11 => {
+            text(row, 7, y - 5, b"BATTERY", c.accent);
+            text(row, 104, y - 5, b"5M / DOT", c.secondary);
+        }
+        16 => fill(&mut row[14..306], c.edge),
+        20..=43 | 48..=71 => {
+            let id = usize::from(y >= 48);
+            let dy = y - 20 - id * 28;
+            let line = &frame.lines[1 + id];
+            let color = if id == 0 { c.accent } else { c.warning };
+            if (2..9).contains(&dy) {
+                text(row, 7, dy - 2, &line[..1], color);
+                text(row, 18, dy - 2, &line[21..], c.text);
+            }
+            if (14..21).contains(&dy) {
+                text(row, 7, dy - 14, &line[13..19], c.secondary);
+            }
+            fill(&mut row[96..306], c.panel);
+            let values = &trace.0[id];
+            let min = values.iter().copied().filter(|v| *v > 0).min().unwrap_or(0);
+            let max = values.iter().copied().max().unwrap_or(0);
+            if max == 0 || !enabled {
+                if (8..15).contains(&dy) {
+                    text(
+                        row,
+                        61,
+                        dy - 8,
+                        if enabled { b"NO DATA" } else { b"LOG OFF" },
+                        c.secondary,
+                    );
+                }
+                return;
+            }
+            let span = (max - min).max(50) as usize;
+            let top = (min as usize + max as usize + span) / 2;
+            let mut prev: Option<usize> = None;
+            for (x, &mv) in values.iter().enumerate() {
+                if mv == 0 {
+                    prev = None;
+                    continue;
+                }
+                let height = 2 + (top - mv as usize) * 19 / span;
+                let last = prev.unwrap_or(height);
+                if (height.min(last)..=height.max(last)).contains(&dy) {
+                    let pos = (51 + x) * 2;
+                    row[pos..pos + 2].copy_from_slice(&color);
+                }
+                prev = Some(height);
+            }
+        }
+        _ => {}
+    }
+}
+pub fn voltage(mv: Option<u16>) -> [u8; 6] {
+    match mv {
+        Some(v) => [
+            b'0' + (v / 1000) as u8,
+            b'.',
+            b'0' + (v / 100 % 10) as u8,
+            b'0' + (v / 10 % 10) as u8,
+            b'0' + (v % 10) as u8,
+            b'V',
+        ],
+        None => *b"  --  ",
     }
 }

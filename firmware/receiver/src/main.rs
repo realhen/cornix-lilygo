@@ -2,6 +2,7 @@
 #![no_main]
 
 mod frame;
+mod journal;
 mod glyphs;
 mod screen;
 mod status_led;

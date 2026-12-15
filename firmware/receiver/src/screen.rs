@@ -14,10 +14,10 @@ use rmk::event::{
 use rmk::macros::processor;
 use rmk::types::{battery::BatteryStatus, connection::UsbState};
 
-use crate::frame::{Countdown, Frame, ThemePicker, low_battery};
+use crate::frame::{Countdown, Frame, Theme, low_battery};
 
-// RMK user slots 0xe0/0xe1 hold bonds and 0xe2 holds the sleep profile.
-const THEME_SLOT: u8 = 0xe3;
+use crate::journal::Recorder;
+use rmk::cornix_commissioning::display;
 const X_OFFSET: u16 = 1;
 const Y_OFFSET: u16 = 26;
 
@@ -30,7 +30,8 @@ pub struct LilyScreen {
     backlight: Output<'static>,
     boot: Input<'static>,
     pair_button: PairButton,
-    themes: ThemePicker,
+    battery_page: bool,
+    journal: Recorder,
     status: ReceiverStatus,
     previous: Option<Frame>,
     low: [bool; 2],
@@ -54,7 +55,8 @@ impl LilyScreen {
             backlight,
             boot,
             pair_button: PairButton::default(),
-            themes: ThemePicker::default(),
+            battery_page: false,
+            journal: Recorder::default(),
             status: ReceiverStatus::default(),
             previous: None,
             low: [false; 2],
@@ -67,7 +69,7 @@ impl LilyScreen {
                 lines: panel.status.render_text(),
                 timer: None,
                 low: [false; 2],
-                theme: panel.themes.current,
+                theme: Theme::default(),
             };
             if panel.lines(&frame).await {
                 panel.previous = Some(frame);
@@ -153,7 +155,11 @@ impl LilyScreen {
     }
 
     async fn lines(&mut self, frame: &Frame) -> bool {
-        let rows = frame.changed_rows(self.previous.as_ref());
+        let rows = if self.battery_page {
+            0..esp32_rmk_dongle_core::HEIGHT
+        } else {
+            frame.changed_rows(self.previous.as_ref())
+        };
         if rows.is_empty() {
             return true;
         }
@@ -184,7 +190,17 @@ impl LilyScreen {
         let mut row = [0; WIDTH * 2];
         let end = rows.end;
         for y in rows {
-            frame.render_row(y, &mut row);
+            if self.battery_page {
+                crate::frame::battery_row(
+                    frame,
+                    &self.journal.trace,
+                    self.journal.enabled(),
+                    y,
+                    &mut row,
+                );
+            } else {
+                frame.render_row(y, &mut row);
+            }
             if self.spi.write(&row).is_err() || self.spi.flush().is_err() {
                 return false;
             }
@@ -225,28 +241,31 @@ impl LilyScreen {
 
     async fn poll(&mut self) {
         // The storage task starts after the panel's cold-start frame.
-        if !self.themes.loaded() {
-            let data = rmk::storage::read_user_data(THEME_SLOT).await;
-            self.themes.restore(data.as_deref());
+        if display::colors().is_none() {
+            let data = rmk::storage::read_user_data(display::SLOT).await;
+            self.journal.start();
+            display::init(
+                Theme::load(data.as_deref()).bytes(),
+                crate::journal::read_history,
+            );
         }
         let now = Instant::now().as_millis();
         let low = self.boot.is_low();
         rmk::cornix_commissioning::status::record_button(low);
+        let page = self.battery_page;
         match self.pair_button.observe(low, now) {
             Some(ButtonAction::Pair) => rmk::cornix_commissioning::open(),
-            Some(ButtonAction::NextTheme) => self.themes.cycle(now),
-            None => {}
-        }
-        if !low && let Some(record) = self.themes.take_save(now) {
-            // The storage task serves the write and subsequent read in FIFO order.
-            if rmk::storage::store_user_data(THEME_SLOT, &record)
-                .await
-                .is_ok()
-                && rmk::storage::read_user_data(THEME_SLOT).await.as_deref()
-                    == Some(record.as_slice())
-            {
-                self.themes.restore(Some(&record));
+            Some(ButtonAction::NextScreen) if rmk::cornix_commissioning::seconds_left() == 0 => {
+                self.battery_page = !self.battery_page
             }
+            _ => {}
+        }
+        if self.pair_button.pairing_prompt(now) || rmk::cornix_commissioning::seconds_left() != 0 {
+            self.battery_page = false;
+        }
+        let logged = self.journal.tick((now / 1000) as u32, self.status.sleeping);
+        if page != self.battery_page || (self.battery_page && logged) {
+            self.previous = None;
         }
         self.refresh().await;
     }
@@ -295,10 +314,28 @@ impl LilyScreen {
             lines[3] = *b"HOLD TO PAIR             ";
         }
         let timer = Countdown::for_footer(rmk::sleep::idle::countdown(), ready, &lines[3]);
+        let timer = if self.battery_page {
+            lines[0] = [b' '; 25];
+            lines[3] = [b' '; 25];
+            for id in 0..2 {
+                let voltage = if ready & (1 << id) != 0 {
+                    status::power(id).map(|r| r.filtered)
+                } else {
+                    None
+                };
+                lines[id + 1][13..19].copy_from_slice(&crate::frame::voltage(voltage));
+                if voltage.is_none() {
+                    lines[id + 1][21..].copy_from_slice(b"  --");
+                }
+            }
+            None
+        } else {
+            timer
+        };
         let frame = Frame {
             lines,
             timer,
-            theme: self.themes.current,
+            theme: display::colors().map(Theme::from_bytes).unwrap_or_default(),
             low: self.low,
         };
         if Instant::now().as_millis() >= self.retry_after && self.previous.as_ref() != Some(&frame)

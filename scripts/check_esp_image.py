@@ -22,6 +22,7 @@ for i in range(0, len(table), 32):
 else:
     raise ValueError("no partition-table checksum")
 assert parts["factory"] == (0, 0, 0x10000, 0x300000)
+assert parts["battery"] == (1, 6, 0xe80000, 0x80000)
 assert parts["rmk_store"][2:] == (0xf00000, 0x10000)
 ends = sorted((p[2], p[2]+p[3]) for p in parts.values())
 assert all(x[1] <= y[0] for x, y in zip(ends, ends[1:]))

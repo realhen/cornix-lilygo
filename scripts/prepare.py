@@ -48,6 +48,7 @@ def prepare(folder, archive):
         tree, = Path(tmp).iterdir()
         for patch in sorted((ROOT/"reference").glob("rmk-*.patch")):
             subprocess.run(["patch","-p1","-f","-s"],cwd=tree,input=patch.read_bytes(),check=True)
+        (tree/"rmk/src/cornix_display.rs").write_bytes((ROOT/"reference/receiver_display.rs").read_bytes())
         src = tree/"rmk/src/cornix_commissioning.rs"
         src.write_text(configure(src.read_text()))
         BOARD.write_text(configure(BOARD.with_suffix(".toml.in").read_text()))

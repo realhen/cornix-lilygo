@@ -153,42 +153,21 @@ fn sleep_dial_yields_to_prompts_and_waits_for_a_ready_half() {
 }
 
 #[test]
-fn tap_cycle_is_distinct_wraps_and_remembers_only_the_final_choice() {
-    use esp32_rmk_dongle_core::{ButtonAction, PairButton};
-    use frame::{Theme, ThemePicker};
-    let mut picker = ThemePicker::default();
-    assert!(!picker.loaded());
-    picker.restore(None);
-    assert!(picker.loaded());
-    assert_eq!(picker.take_save(999), None);
-    let mut b = PairButton::default();
-    let mut s = ReceiverStatus::default();
-    s.set_link(Side::Left, true);
-    s.set_battery(Side::Left, 100);
-    let timer = frame::Countdown::for_footer(Some((300, 12)), 1, &s.render_text()[3]);
+fn presets_migrate_and_custom_rgb565_survives_reboot() {
+    use frame::Theme;
     let mut seen = Vec::new();
-    assert_eq!(b.observe(false, 0), None);
-    for i in 0..6 {
-        let pixels = render_theme(&s, timer, picker.current);
-        assert!(!seen.contains(&pixels));
-        seen.push(pixels);
-        assert_eq!(b.observe(true, i * 240 + 80), None);
-        let t = i * 240 + 160;
-        assert_eq!(b.observe(false, t), Some(ButtonAction::NextTheme));
-        picker.cycle(t);
-        assert_eq!(picker.take_save(t + 40), None);
+    for i in 0..6u8 {
+        let t = Theme::load(Some(&[b'T', i, !i]));
+        assert!(!seen.contains(&t));
+        seen.push(t);
+        assert_eq!(Theme::from_bytes(t.bytes()), t);
     }
-    assert_eq!(picker.current, Theme::default());
-    assert_eq!(picker.take_save(4000), None);
-    picker.cycle(4100);
-    picker.cycle(4500);
-    assert_eq!(picker.take_save(6499), None);
-    let record = picker.take_save(6500).unwrap();
-    assert_eq!(picker.take_save(8500), None);
-    let mut reboot = ThemePicker::default();
-    reboot.restore(Some(&record));
-    assert_eq!(reboot.current, Theme::default().next().next());
-    assert_eq!(reboot.take_save(9000), None);
+    let mut data = Theme::default().bytes().to_vec();
+    data[1] ^= 3;
+    data.extend(esp32_rmk_dongle_core::history::crc(&data).to_le_bytes());
+    assert_eq!(Theme::load(Some(&data)).bytes(), data[..14]);
+    data[2] ^= 1;
+    assert_eq!(Theme::load(Some(&data)), Theme::default());
     for corrupt in [
         &[b'T', 6, !6][..],
         &[b'T', 3, 1],
@@ -304,4 +283,41 @@ fn partial_transfers_match_full_frames_for_each_theme() {
         current.theme = theme;
         draw(current, 0..HEIGHT);
     }
+}
+
+#[test]
+fn battery_chart_shows_filtered_voltage_with_gaps_and_survives_flat_series() {
+    use esp32_rmk_dongle_core::history::Trace;
+    let mut lines = ReceiverStatus::default().render_text();
+    lines[1][13..19].copy_from_slice(&frame::voltage(Some(4185)));
+    lines[2][13..19].copy_from_slice(&frame::voltage(None));
+    assert_eq!(&lines[1][13..19], b"4.185V");
+    assert_eq!(&lines[2][13..19], b"  --  ");
+    let panel = frame::Frame {
+        lines,
+        timer: None,
+        theme: frame::Theme::default(),
+        low: [false; 2],
+    };
+    let mut trace = Trace::default();
+    trace.0[0].fill(4185);
+    trace.0[0][55] = 0;
+    trace.0[0][56] = 3950;
+    let mut points = [0; 100];
+    for y in 0..HEIGHT {
+        let mut row = [0; WIDTH * 2];
+        frame::battery_row(&panel, &trace, true, y, &mut row);
+        if (20..44).contains(&y) {
+            for (x, n) in points.iter_mut().enumerate() {
+                let pos = 2 * (51 + x);
+                if row[pos..pos + 2] == panel.theme.bytes()[8..10] {
+                    *n += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(points[0], 1);
+    assert_eq!(points[55], 0);
+    assert_eq!(points[56], 1);
+    assert!(points[57] > 1);
 }

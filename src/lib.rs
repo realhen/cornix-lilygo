@@ -1,5 +1,7 @@
 #![no_std]
 
+pub mod history;
+
 pub const WIDTH: usize = 160;
 pub const HEIGHT: usize = 80;
 
@@ -141,7 +143,7 @@ fn number(line: &mut [u8; 25], mut pos: usize, value: u8) -> usize {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ButtonAction {
-    NextTheme,
+    NextScreen,
     Pair,
 }
 
@@ -170,7 +172,7 @@ impl PairButton {
             if let Some(start) = self.down_at_ms.take() {
                 self.released_at_ms = Some(now_ms);
                 if now_ms.saturating_sub(start) < Self::TAP_LIMIT_MS {
-                    return Some(ButtonAction::NextTheme);
+                    return Some(ButtonAction::NextScreen);
                 }
             }
         } else if self.armed {
@@ -334,11 +336,11 @@ mod tests {
         assert_eq!(b.observe(false, 0), None);
         assert_eq!(b.observe(true, 40), None);
         assert!(!b.pairing_prompt(80));
-        assert_eq!(b.observe(false, 120), Some(ButtonAction::NextTheme));
+        assert_eq!(b.observe(false, 120), Some(ButtonAction::NextScreen));
         assert_eq!(b.observe(true, 160), None);
         assert_eq!(b.observe(false, 200), None);
         assert_eq!(b.observe(true, 280), None);
-        assert_eq!(b.observe(false, 879), Some(ButtonAction::NextTheme));
+        assert_eq!(b.observe(false, 879), Some(ButtonAction::NextScreen));
         assert_eq!(b.observe(true, 1000), None);
         assert_eq!(b.observe(false, 1600), None);
         assert_eq!(b.observe(true, 1800), None);

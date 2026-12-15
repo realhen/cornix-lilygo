@@ -15,6 +15,7 @@ CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacO
 PAGE = (HERE / "esp32-rmk-dongle.html").read_text()
 SETUP = """<script>
 const hid=new EventTarget(), log=[];
+let deviceColors=null,colorWrites=0;
 let config=null, balanced=false,fixed=false,minutes=5,writes=0;
 let response='active',clock=10000,openCount=0,badQuery=false,hidden=false;
 Object.defineProperty(document,'hidden',{get:()=>hidden});
@@ -25,7 +26,12 @@ const fake=Object.assign(new EventTarget(),{
   async sendReport(id,packet){
     const kind=String.fromCharCode(packet[4]);
     log.push(kind);
-    if(kind==='S'&&packet[0]===3){
+    if(kind==='D'&&packet[0]===3){
+      if(!deviceColors||packet.join()!==palettePacket(session.palette.draft,deviceColors).join())badQuery=true;
+      deviceColors=session.palette.draft.slice();colorWrites++;
+    }else if(kind==='H'){
+      if(packet[0]!==2||packet[5]!==63)badQuery=true;
+    }else if(kind==='S'&&packet[0]===3){
       if(config){
         const draft=unpackConfig(Array.from(packet.slice(10,26)));
         if(id!==0||profilePacket(draft,config).join()!==packet.join())badQuery=true;
@@ -36,12 +42,21 @@ const fake=Object.assign(new EventTarget(),{
       if(id!==0||!fixed||m<1||m>60||packet.join(',')!==[3,240,67,78,83,33,m,255^m,73,68,76,69,...Array(20).fill(0)].join(','))badQuery=true;
       writes++;
       if(response!=='failed'&&response!=='mismatch')minutes=m;}
-    }else if(id!==0||packet.length!==32||!['X','T','B','S','P'].includes(kind)||
+    }else if(id!==0||packet.length!==32||!['X','T','B','S','P','D'].includes(kind)||
       packet.join(',')!==[2,240,67,78,kind.charCodeAt(0),63,...Array(26).fill(0)].join(','))badQuery=true;
     if(response==='timeout')return;
     if(response==='busy')throw Error('busy');
     const v=new DataView(packet.slice().buffer);
-    if(kind==='X'){
+    if(kind==='D'&&deviceColors){
+      const raw=new Uint8Array(v.buffer),data=colorBytes(deviceColors);
+      raw.fill(0,5);raw[5]=49;raw.set(data,8);v.setUint16(22,crc16(data),true);
+      if(response==='powerCorrupt')raw[8]^=32;
+    }else if(kind==='H'){
+      const raw=new Uint8Array(v.buffer);
+      raw.fill(0,5);raw[5]=49;v.setUint32(8,1,true);
+      v.setUint16(20,0x8000|4110,true);v.setUint16(22,4100,true);v.setUint8(24,89);
+      v.setUint16(25,4080,true);v.setUint16(27,4080,true);v.setUint8(29,85);v.setUint16(30,crc16(raw.slice(12,30)),true);
+    }else if(kind==='X'){
       v.setUint8(5,49);
       new Uint8Array(v.buffer).set([3,3,3],16);
       v.setUint32(21,clock,true);
@@ -171,7 +186,54 @@ TEST = """<script>
   for(const mode of ['badID','badPrefix','badStatus','badTiming','badDiag','noAuth','badReady','wrongOrder','busy']){
     await connect(mode);check(!session&&!fake.opened&&$('message').textContent.length>0,mode);
   }
+  deviceColors=palettes[0].slice();
+  await connect('powerDisplay');
+  check(!$('display').hidden&&$('saveColors').disabled&&$('colors').childElementCount===7,'display editor');
+  check(document.documentElement.scrollWidth<=innerWidth,'palette fits viewport');
+  const pixels=()=>$('lcd').getContext('2d').getImageData(0,0,160,80).data;
+  // Same live fixture and custom palette as the three-device LCD capture.
+  const lcdSample={x:{sub:3,link:3},power:[{sample:{filtered:4056,level:86,age:1}},{sample:{filtered:4043,level:85,age:1}}]};
+  for(const graph of [false,true]){
+    previewDisplay({draft:[0x0802,0x2906,0xffff,0xfefc,0xf80f,0xffe0,0x83af],graph,points:[{mv:[4056,4043]}]},lcdSample);
+    const rgb=pixels().filter((v,i)=>i%4!==3&&(i<64*160*4||Math.floor(i/4)%160<85));
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',rgb)),v=>v.toString(16).padStart(2,'0')).join('');
+    check(digest===(graph?'192bf5ccba2ef8f4438ad94f8bec60e541864b2349bcd089184092df3f99f180':
+      '047e5b11b7af441a2517f579b9ad2c832c7544b7c2c11369272181b932f4c873'),'LCD simulator preview '+graph+' '+digest);
+  }
+  showDisplay();
+  const before=pixels().join();
+  $('palettePreset').value='2';$('palettePreset').onchange();
+  check(before!==pixels().join()&&!colorWrites,'preset preview only');
+  const accent=$('color4');
+  accent.value='#10ff70';accent.oninput();
+  check($('palettePreset').value==='-1'&&!$('saveColors').disabled,'custom picker');
+  check($('dashboard').style.getPropertyValue('--mint')===hex565(palettes[0][4]),'draft stays in preview');
+  await step('powerDisplay');
+  check(session.palette.draft[4]===rgb565('#10ff70')&&!colorWrites,'poll preserves draft');
+  await $('saveColors').onclick();
+  check(colorWrites===1&&log.slice(-2).join('')==='DD'&&$('paletteNote').textContent==='Saved and verified','save and verify palette');
+  check($('dashboard').style.getPropertyValue('--mint')===hex565(deviceColors[4]),'verified palette on dashboard');
+  $('viewGraph').click();await wait(25);
+  check(session.palette.points.at(-1).mv.join()==='4100,4080'&&$('viewGraph').getAttribute('aria-pressed')==='true','battery preview uses log');
+  $('viewStatus').click();
+  let exported=false;
+  const click=HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click=function(){exported=this.download.endsWith('.csv')};
+  $('historyCsv').click();await wait(25);HTMLAnchorElement.prototype.click=click;
+  check(exported&&historyCsv([session.palette.points.at(-1)]).includes('0,1,0,0,4110,4100,89,0,0,4080,4080,85,0,0'),'export voltage history');
+  accent.value=$('color0').value;accent.oninput();
+  check($('saveColors').disabled,'prevent invisible text');
+  $('undoColors').click();
+  check(session.palette.draft[4]===deviceColors[4],'reset to persisted color');
+  accent.value='#ab2365';accent.oninput();
+  deviceColors=palettes[1].slice();await step('powerDisplay');
+  check($('saveColors').disabled&&session.palette.conflict,'different editor saved');
+  $('undoColors').click();check($('palettePreset').value==='1','reset after conflict');
+  await step('powerCorrupt');
+  check(!session&&blank()&&$('display').hidden,'reject corrupt palette');
+  deviceColors=null;
   await connect('power');
+  check($('display').hidden,'older power firmware hides unsupported settings');
   check(log.at(-1)==='P'&&$('sides').innerText.includes('Charging')&&$('sides').innerText.includes('4110 mV'),'live power');
   check($('sides').textContent.includes('4100 mV')&&$('sides').textContent.includes('To sleep · pending'),'health details');
   check(report(current).power[0].loss.reason===8,'controller reason export');

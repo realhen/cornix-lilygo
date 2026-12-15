@@ -17,6 +17,8 @@ esp32-rmk-dongle-core = { path = "../.." }
 embassy-time = "0.5"
 embassy-usb = { version = "0.6", default-features = false }
 embedded-hal = "1"
+embedded-storage = "0.3"
+critical-section = "1.2"
 rmk = { path = "../../.upstream/rmk/rmk", default-features = false, features = [
     "esp32s3_ble",
     "log",
