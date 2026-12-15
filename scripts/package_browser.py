@@ -18,6 +18,8 @@ versions = json.loads(files["versions.json"])
 expected = base64.b64encode(hashlib.sha256(files["installer.js"]).digest())
 if files["index.html"].count(b"sha256-" + expected) != 2:
     raise ValueError("Installer integrity mismatch")
+if manifest["halfVersion"] != (ROOT / "installer/HALF_VERSION").read_text().strip():
+    raise ValueError("Build the half release before packaging")
 if manifest["version"] != version or versions[version] != manifest["app"]["sha256"]:
     raise ValueError("Build the release before packaging")
 out = ROOT/"dist/browser"

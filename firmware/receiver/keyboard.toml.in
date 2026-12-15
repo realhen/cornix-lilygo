@@ -1,7 +1,7 @@
 [keyboard]
 name = "Cornix LP"
 product_name = "ESP32 RMK Dongle"
-manufacturer = "Jezail Funder"
+manufacturer = "realhen"
 vendor_id = 0x4C4B
 product_id = 0x4643
 chip = "esp32s3"

@@ -118,7 +118,7 @@ export async function verifyRelease(files, manifest) {
   }
   check(await espSize(files.app)===files.app.length && files.app.length<=0x300000 &&
     files.table.length===3072,'Bad release bounds.');
-  return {...files,version:manifest.version};
+  return {...files,version:manifest.version,halfVersion:manifest.halfVersion};
 }
 
 export async function verifyBoard(flash) {

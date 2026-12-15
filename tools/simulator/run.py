@@ -68,6 +68,10 @@ def check(out, case, log):
         "Traceback" not in usb and "timeout" not in usb and "configuration 1 set" in usb,
         "USB host failure",
     )
+    require(
+        "usb: 4c4b:4643 'realhen' 'ESP32 RMK Dongle'," in usb,
+        "Unexpected receiver USB identity",
+    )
     require(load("initial")["vial"] == 6, "Missing Vial v6")
     arm = load("arm")
     require(log.count("verified UF2 against release manifest and ELF") == 2, "No firmware evidence")
@@ -91,12 +95,14 @@ def check(out, case, log):
     expected = SEQUENCE + ([J, RELEASE, A, RELEASE] if case == "sleep" else [])
     require(load("keys") == expected, "Unexpected USB keyboard reports")
     require(arm["steps"] == len(expected), "Incomplete matrix sequence")
-    versions = load("status").get("firmware")
-    if versions is not None:
-        expected_versions = versions[:3] * 3
-        if (out.parents[1] / "legacy-halves").is_file():
-            expected_versions = versions[:3] + [0] * 6
-        require(any(versions[:3]) and versions == expected_versions, "Unexpected firmware versions")
+    lab = out.parents[1]
+    installer = lab / "standard" / "installer"
+    if (lab / "standard/.upstream/rmk/rmk/src/web_identity.rs").is_file():
+        receiver = list(map(int, (installer / "VERSION").read_text().strip().split(".")))
+        half = list(map(int, (installer / "HALF_VERSION").read_text().strip().split(".")))
+        if (lab / "legacy-halves").is_file():
+            half = [0, 0, 0]
+        require(load("status").get("firmware") == receiver + half * 2, "Unexpected firmware versions")
     if case == "display":
         require(load("status")["display"]["first"], "Missing history readback")
         main = visible_pixels(out / "palette.png")
