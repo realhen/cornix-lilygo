@@ -54,7 +54,7 @@ Custom allows 15–30 ms awake, 15–200 ms asleep, 0–499 skips and 2–12 who
 ## Privacy and scope
 
 - The configurator uses WebHID to read status, battery, timing and aggregate input counts. It writes only timing and sleep settings after a save. It does not flash firmware, enroll halves, request key identities or send device data to a server. GitHub Pages serves the static site.
-- WebHID permission is associated with the **realhen.github.io** origin. Disconnect when finished and revoke the permission in browser settings if desired. For local use, download the repository and open [web/esp32-rmk-dongle.html](web/esp32-rmk-dongle.html) on disk. Only the offline version includes the standard Cornix release checker. Use the matching configurator version to check older release manifests.
+- WebHID permission is associated with the **realhen.github.io** origin. Disconnect when finished and revoke the permission in browser settings if desired. For local use, download the repository and open [web/esp32-rmk-dongle.html](web/esp32-rmk-dongle.html) on disk. Only the offline version can check standard firmware releases. Use the matching configurator version to check older release manifests.
 - Keep generated firmware, pairing data, layouts and flash backups private. Each side has separate pre-provisioned material. This design depends on a trusted build and USB host. It cannot protect keys copied from readable firmware. [Security and recovery notes](BUILD.md#security-and-recovery)
 
 ## What has been tested

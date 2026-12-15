@@ -3,10 +3,10 @@
 set -euo pipefail
 dir="$(cd "$(dirname "$0")" && pwd)"
 source_tree="${RMK_DONGLE_SOURCE:-$dir/../../..}"
-tools="${CORNIX_BUILD_TOOLS:-$HOME/Documents/Cornix LilyGO S3/native-receiver/.tooling}"
+tools="${RMK_DONGLE_TOOLS:-$source_tree/.tooling}"
 if [[ -f "$tools/export.sh" && -x "$tools/espflash" ]]; then
     source "$tools/export.sh"
-    export ESP_TOOLCHAIN="${ESP_TOOLCHAIN:-cornix-esp}"
+    export ESP_TOOLCHAIN="${ESP_TOOLCHAIN:-esp}"
     export ESPFLASH="${ESPFLASH:-$tools/espflash}"
     export PATH="$tools/arm-gnu/bin:$PATH"
 fi

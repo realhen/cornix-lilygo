@@ -124,6 +124,8 @@ def private_check(owner,rx,pairs):
     sys.path.insert(0,str(rx/'source/scripts'))
     import personalize_cornix as api
     api.esp_layout(app)
+    require(app[80:112].rstrip(b'\0')==b'esp32-rmk-dongle' and b'ESP32 RMK Dongle' in app,
+            'Receiver application or USB name mismatch')
     require(seed not in app and app.count(ROOT_TAG+b'KBD2'+root)==1,'Receiver key')
     require((rx/'source/.upstream/rmk/rmk/src/split/ble/selection.rs').read_bytes()==
             (HERE/'selection.rs').read_bytes(),'Different slot logic')
