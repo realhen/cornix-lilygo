@@ -1,16 +1,28 @@
 import {ESPLoader,Transport,ESPRESSIF_VID,USB_JTAG_SERIAL_PID} from 'esptool-js';
-import {check,SIZE} from './core.mjs';
+import {md5} from '@noble/hashes/legacy';
+import {check,equal,SIZE} from './core.mjs';
 
 const filter = {usbVendorId:ESPRESSIF_VID, usbProductId:USB_JTAG_SERIAL_PID};
+
+// The stub can push a whole request before waiting for acknowledgements.
+// Even with worst-case SLIP escaping, four 4 KiB packets fit in this buffer.
+const PACKET=4096, BLOCK=4*PACKET;
+class ReceiverTransport extends Transport {
+  read(timeout) {
+    // Limit idle waits during flash reads only. Erase/write deadlines are separate.
+    return super.read(this.reading?Math.min(timeout,15000):timeout);
+  }
+}
 
 export async function connect() {
   const port=await navigator.serial.requestPort({filters:[filter]});
   const info=port.getInfo();
   check(info.usbVendorId===filter.usbVendorId && info.usbProductId===filter.usbProductId,
     'Select the ESP32-S3 USB JTAG/serial port.');
-  const transport=new Transport(port,false);
+  const transport=new ReceiverTransport(port,false);
   const silent={clean(){},write(){},writeLine(){}};
-  const loader=new ESPLoader({transport,baudrate:115200,romBaudrate:115200,terminal:silent});
+  const loader=new ESPLoader({transport,baudrate:115200,romBaudrate:115200,terminal:silent,
+    serialOptions:{bufferSize:128*1024}});
   const close=()=>transport.disconnect().catch(()=>{});
   try {
     await loader.detectChip('no_reset');
@@ -32,16 +44,27 @@ export async function connect() {
       async read(at,length,onProgress=()=>{}) {
         check(at>=0 && length>0 && at+length<=SIZE && length%4096===0,'Invalid read range.');
         const bytes=new Uint8Array(length);
-        // Bound esptool-js's incremental buffer copies. Its readFlash returns
-        // before consuming the stub's final 16-byte SLIP digest.
-        for (let i=0;i<length;i+=262144) {
-          const n=Math.min(length-i,262144);
-          const chunk=await loader.readFlash(at+i,n);
-          check(chunk.length===n && (await transport.read(10000)).length===16,'Incomplete flash read.');
-          bytes.set(chunk,i);
-          onProgress((i+n)/length);
+        transport.reading=true;
+        try {
+          for(let i=0;i<length;i+=BLOCK) {
+            const n=Math.min(length-i,BLOCK);
+            let received=0;
+            const chunk=await loader.readFlash(at+i,n,(packet,count)=>{
+              received+=packet.length;
+              check(packet.length===PACKET && count===received && count<=n,'Invalid USB packet size.');
+              onProgress(i+received);
+            });
+            check(received===n && chunk.length===n,'Incomplete flash read.');
+            // The stub sends an MD5 packet after the data. This checks transfer
+            // errors only. Release trust still comes from the SHA-256 allowlist.
+            const digest=await transport.read(10000);
+            check(digest.length===16 && equal(md5(chunk),digest),'USB block checksum mismatch.');
+            bytes.set(chunk,i);
+          }
+          return bytes;
+        } finally {
+          transport.reading=false;
         }
-        return bytes;
       },
       async write(address,data) {
         await loader.writeFlash({fileArray:[{address,data}],flashSize:'keep',flashMode:'keep',

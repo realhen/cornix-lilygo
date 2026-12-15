@@ -20,6 +20,10 @@ button{font-size:14px;font-weight:600}button:disabled{opacity:.45;cursor:default
 button:focus-visible,summary:focus-visible{outline:3px solid var(--warn)}
 label{display:block;margin:12px 0}#state{color:var(--mint);overflow-wrap:anywhere}#state.error,.warn{color:var(--warn)}
 progress{width:100%;accent-color:var(--mint)}small{font-size:13px;color:var(--muted)}[hidden]{display:none!important}
+#metrics{margin-top:8px;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+#metrics strong{color:var(--mint);font-size:14px}
+#metrics .row{gap:4px 12px}
+#metrics .warn{font-weight:600}
 #halves .row{border-top:1px solid var(--edge);margin-top:14px;padding-top:14px}
 #halves nav{margin:0;gap:8px}
 #halves output{display:block;margin-top:6px;font-size:14px}
@@ -36,7 +40,11 @@ progress{width:100%;accent-color:var(--mint)}small{font-size:13px;color:var(--mu
 <li>Choose the Espressif USB JTAG/serial port. Keep this tab open until verification finishes.</li></ol>
 <nav><button id="connect" class="main" disabled>Connect receiver</button><button id="close" hidden>Disconnect</button></nav>
 <p id="state" role="status" aria-live="polite">Preparing the updater…</p>
-<progress id="progress" hidden max="1"></progress>
+<progress id="progress" hidden max="1" aria-label="Current operation"></progress>
+<div id="metrics" hidden>
+<div class="row"><strong id="amount"></strong><span id="speed"></span></div>
+<div class="row"><span id="elapsed"></span><span id="activity"></span></div>
+</div>
 </section>
 <section id="device" hidden>
 <div class="row"><h2 id="mode">Receiver</h2><small id="mac"></small></div>

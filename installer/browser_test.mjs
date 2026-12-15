@@ -69,8 +69,18 @@ try {
       manifest.known.push(await sha(modified));
       }
       window.writes=[];
-      return {mac:async()=>'02:00:00:00:00:01',close:async()=>{},
-        read:async(i,n)=>data.slice(i,i+n),write:async(i,a)=>{window.writes.push(i);data.set(a,i)}};
+      let reads=0;
+      return {mac:async()=>'02:00:00:00:00:01',close:async()=>{window.portClosed=true;},
+        read:async(i,n,packet)=>{
+          if(++reads===window.failRead){
+            packet(n/4);
+            await new Promise(resolve=>window.stopStream=resolve);
+            throw Error('Serial data stream stopped: Possible serial noise or corruption.');
+          }
+          packet?.(n);
+          return data.slice(i,i+n);
+        },
+        write:async(i,a)=>{window.writes.push(i);data.set(a,i)}};
     }`;
   const result=await build({entryPoints:['installer/ui.mjs'],bundle:true,write:false,
     plugins:[{name:'fake',setup(b){
@@ -92,8 +102,38 @@ try {
   await page.evaluate(flags=>Object.assign(window,flags),{legacy,previous:!!previous});
   const hashRegion=(start,length)=>page.evaluate(([s,n])=>window.hashRegion(s,n),[start,length]);
   await page.evaluate(b=>window.fixture=b,Buffer.from(bytes).toString('base64'));
+  if(!legacy){
+    for(const pass of [1,2]){
+      await page.evaluate(n=>{window.failRead=n;window.stopStream=null;window.portClosed=false;},pass);
+      await page.click('#connect');
+      await page.waitForFunction(()=>window.stopStream && document.querySelector('#amount').textContent.startsWith('25%'));
+      assert.match(await page.textContent('#amount'),/4.00 MiB .* 16.00 MiB/);
+      assert.match(await page.textContent('#speed'),/KiB.s avg/);
+      assert.equal(await page.locator('#progress').evaluate(el=>el.value),0.25);
+      if(pass===1) {
+        await page.waitForFunction(()=>document.querySelector('#elapsed').textContent.includes('left this pass'));
+        if(process.env.READ_CAPTURE)await page.locator('section').first().screenshot({path:process.env.READ_CAPTURE});
+        await page.waitForFunction(()=>document.querySelector('#activity').textContent.includes('Waiting for USB'));
+        assert.doesNotMatch(await page.textContent('#elapsed'),/left this pass/);
+        await page.setViewportSize({width:390,height:920});
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        if(process.env.STALL_CAPTURE)await page.locator('section').first().screenshot({path:process.env.STALL_CAPTURE});
+      }
+      await page.evaluate(()=>window.stopStream());
+      await page.waitForFunction(()=>!document.querySelector('#connect').disabled);
+      assert((await page.textContent('#state')).includes('pass '+pass+' of 2 stopped. USB timed out'));
+      assert.match(await page.textContent('#state'),/No flash writes started/);
+      assert(await page.isVisible('#metrics') && await page.isHidden('#device'));
+      assert(await page.isDisabled('#install'));
+      assert(await page.evaluate(()=>window.portClosed && window.writes.length===0));
+    }
+    await page.setViewportSize({width:1180,height:920});
+    await page.evaluate(()=>window.failRead=0);
+    console.log('PASS live read metrics, stall warning, failed passes 1 and 2, safe disconnect and retry');
+  }
   await page.click('#connect');
   await page.waitForSelector('#backup');
+  assert(await page.isHidden('#metrics'));
   if(legacy)assert.equal(await page.textContent('#mode'),'One-time migration');
   if(legacy && process.env.MIGRATION_CAPTURE)await page.screenshot({path:process.env.MIGRATION_CAPTURE,fullPage:true});
   assert(await page.isDisabled('#install'));
@@ -201,6 +241,26 @@ try {
   if(previous) {
     assert.equal(await hashRegion(APP,previous.length),await sha(previous));
     console.log('PASS published app upgrade and rollback, identity, settings and history preserved');
+  }
+  if(!legacy) {
+    // The third read is the last check before writing. The fourth is the
+    // immediate app readback. Only the latter requires recovery guidance.
+    for(const number of [3,4]) {
+      await page.evaluate(n=>{window.failRead=n;window.stopStream=null;},number);
+      await page.click('#connect');
+      await page.waitForSelector('#backup');
+      await page.fill('#pass','test-backup-1234');
+      await select('#verify');
+      await page.click('#install');
+      await page.waitForFunction(()=>!!window.stopStream);
+      await page.evaluate(()=>window.stopStream());
+      await page.waitForFunction(()=>!document.querySelector('#connect').disabled);
+      const message=await page.textContent('#state');
+      assert.equal(message.includes('No flash writes started'),number===3);
+      assert.equal(message.includes('recover using your saved backup'),number===4);
+      assert.deepEqual(await page.evaluate(()=>window.writes),number===3?[]:[APP]);
+    }
+    console.log('PASS safe pre-write retry and distinct post-write recovery');
   }
   assert.deepEqual(errors,[]);
   console.log(legacy?"PR 9 migration":"Routine app update",'PASS simulated USB, encrypted download and reselect, update, both UF2 downloads and rollback');

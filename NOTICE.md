@@ -15,4 +15,4 @@ This is an independent adaptation. The firmware manifests retain the original li
 
 Cargo lockfiles pin additional dependencies. Nordic controller libraries and Espressif tools are fetched by the builder under their own terms. This repository distributes no personalized firmware or board flash backups.
 
-The separate [browser updater](installer/) bundles [Espressif esptool-js](https://github.com/espressif/esptool-js), [pako](https://github.com/nodeca/pako) and atob-lite. See the [distributed license texts](docs/update/LICENSES.txt) and [dependency lockfile](installer/package-lock.json).
+The separate [browser updater](installer/) bundles [Espressif esptool-js](https://github.com/espressif/esptool-js), [pako](https://github.com/nodeca/pako), atob-lite and [@noble/hashes](https://github.com/paulmillr/noble-hashes). See the [distributed license texts](docs/update/LICENSES.txt) and [dependency lockfile](installer/package-lock.json).
