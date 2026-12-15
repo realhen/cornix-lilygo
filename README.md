@@ -8,7 +8,7 @@ Connect a split Bluetooth keyboard to a computer through one USB receiver. Each 
 
 ## Update an existing receiver
 
-The [browser installer](installer/README.md) supports the standard PR #9 power build and recognized browser releases. Use **Firmware** on the dashboard, hold BOOT during insertion and verify a password-protected backup before installing. The first migration moves the existing Bluetooth identity into a separate sector. Later updates leave it in place. You can flash either half from the browser by selecting its mounted Cornix boot drive. Locally personalized UF2 downloads remain available for drag and drop. This path has been tested in simulation and still needs hardware validation.
+The [browser installer](installer/README.md) supports the standard PR #9 power build and recognized browser releases. Open **Firmware** and hold BOOT during insertion. Use **Full backup & update** for migration, recovery or half updates. After the receiver confirms its first two-slot boot (v1.1.0 or later), **Quick update** keeps the previous app as a fallback and skips creating a new backup. The first migration moves the existing Bluetooth identity into a separate sector. Later updates leave it in place. You can flash either half from the browser by selecting its mounted Cornix boot drive. Locally personalized UF2 downloads remain available for drag and drop. This path has been tested in simulation and still needs hardware validation.
 
 ## Choose a build
 

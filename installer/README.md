@@ -2,17 +2,35 @@
 
 [Open the installer](https://realhen.github.io/esp32-rmk-dongle/update/) in desktop Chrome or Edge with Web Serial enabled. You can also choose **Firmware** on the dashboard. The installer comes with the release, its flashing library and both half templates. It does not require a previous computer, a local build or a private file for the first migration.
 
+## Choose an update path
+
+Both buttons open the Espressif USB port picker. Neither button starts a write.
+
+| Path | When to use it | Reads and recovery |
+| --- | --- | --- |
+| **Quick update** | Routine receiver updates after a confirmed two-slot boot, starting with v1.1.0 | Reads the installed app and critical regions. Keeps the confirmed app for automatic fallback. No new backup file. |
+| **Full backup & update** | First upgrade from v1.0.x or PR #9, a fresh encrypted backup, manual recovery or half updates | Compares two complete flash reads. Installation requires verifying a new backup. Rechecks the entire device before writing and after verification. |
+
+### Quick update
+
+1. Close Vial and disconnect the dashboard. Hold BOOT while plugging in the LilyGO, then release. Leave the halves on battery.
+2. Choose **Quick update**, select the Espressif USB JTAG/serial port and check the receiver MAC. An up-to-date device needs no write. If migration is required, **Switch to Full backup** reuses the connection and starts both full reads.
+3. Keep an existing recovery backup. Choose **Install** and confirm. The updater rechecks the active firmware and settings, writes and reads back the inactive slot, rechecks the fallback, then writes and verifies its trial selection. It never writes the partition table, identity, Vial settings or log in this mode.
+4. Reconnect normally for at least ten seconds, then check the dashboard version after a second normal restart. If an update was interrupted, allow a normal boot first, then reset again for fallback if necessary. Use **Full backup & update** for manual recovery with a compatible saved backup.
+
+Quick update checks the bootloader, partition table, both boot records, identity, NVS and settings, and verifies the installed app against the release hash list. It skips the factory image, history and unused space. A complete backup remains useful for recovering damage outside the trial slot. Save one after the initial two-slot migration since an older single-slot backup may no longer match the layout after subsequent updates.
+
 ## First migration
 
 **Supported source** is the standard 16 MiB LilyGO T-Dongle S3 with the known bootloader, partition table and exact PR #9 power application layout (80bde56). A different compiler, build path or source revision can produce a different image. Unknown builds, including standalone PR #11 builds, stock bridges and experimental profiles, are rejected. The browser also recognizes previously published browser app hashes. This is an experimental update path. Keep the original offline backups.
 
 1. Use a trusted computer. Export the layout in Vial first, then close Vial and disconnect the dashboard. Keep a second keyboard available. Leave the halves on battery.
-2. Unplug just the LilyGO. Hold BOOT while plugging it in, then release. Click **Connect receiver** and select the Espressif USB JTAG/serial device. Confirm the displayed MAC against your records. Keep the tab open during the two 16 MiB reads.
+2. Unplug just the LilyGO. Hold BOOT while plugging it in, then release. Click **Full backup & update** and select the Espressif USB JTAG/serial device. Confirm the displayed MAC against your records. Keep the tab open during the two 16 MiB reads.
 3. On **One-time migration**, enter a strong, unique backup password. Choose **Save backup** and then **Verify saved file**. Select the downloaded `.lgobak`. Store it and your password securely. Losing the password makes the backup unusable.
 4. Click **Migrate and install** and check the target in the confirmation. Wait for verification. If interrupted, use recovery below. Never erase the whole chip.
 5. Existing power-reporting halves can stay installed. Unplug for five seconds, reinsert without BOOT and open the dashboard. Check both links, Vial, cross-half Shift, BOOT page switching and log history. An older half displays a dash for its version until it runs a version-reporting build.
 
-Later visits identify the installed app by SHA-256. When an update is available, verify a fresh backup, then choose **Install update**. The first upgrade to v1.1 changes the partition table. Later upgrades write the inactive app slot and its boot record. The browser does not silently reset the board or grant itself USB permission.
+In Full backup mode, verify a fresh backup before choosing **Install update**. The first upgrade to v1.1 changes the partition table. Later upgrades write the inactive app slot and its boot record. The browser does not silently reset the board or grant itself USB permission.
 
 ## Trial boot and fallback
 
@@ -26,11 +44,11 @@ An unconfirmed trial is abandoned on the **next reset**. If USB never appears, r
 
 Each pass shows the amount received, average speed, elapsed time, estimated time left for this pass and time since the last packet. Keep the tab in the foreground. **Waiting for USB** appears after five seconds without a complete packet. The estimate returns when packets resume. A read error leaves the last measurements visible.
 
-If a read stops before writing, no flash changes were made during that attempt. Unplug the LilyGO, hold BOOT while plugging it back in, release BOOT and reconnect. Both reads restart from zero. If a write or its verification fails, keep the saved backup and follow **Recovery** below.
+If a read stops before writing, no flash changes were made during that attempt. Unplug the LilyGO, hold BOOT while plugging it back in, release BOOT and reconnect. Both reads restart from zero. After a failed write, follow the recovery steps for the selected path.
 
 ## Halves
 
-Updating the halves is optional. Keep the current LilyGO connected to the installer in BOOT mode and expand **Update Cornix halves**. Use standard Cornix LP nRF52840 halves with the expected 0x1000 application start and a verified backup. Keep your earlier UF2s for rollback. The encrypted receiver backup covers the LilyGO only.
+Updating the halves is optional. Choose **Full backup & update**. Keep the current LilyGO connected in BOOT mode and expand **Update Cornix halves**. Use standard Cornix LP nRF52840 halves with the expected 0x1000 application start and a verified backup. Keep your earlier UF2s for rollback. The encrypted receiver backup covers the LilyGO only.
 
 1. Connect **one half** over USB and double-tap its reset button.
 2. Click **Flash left** or **Flash right** and select the root of the mounted **cornix** drive. Grant read and write access. Never select a folder containing backup copies.
@@ -44,7 +62,7 @@ The direct path uses the File System Access API. The bootloader can eject during
 
 ## Recovery
 
-Reinsert the same receiver with BOOT held. Reconnect, enter the original password and open **Recover this receiver**. Select the prior encrypted backup. **Restore firmware** rechecks the MAC, bootloader and identity and restores the previous app if damaged, restores the boot selection and repairs the table if necessary. Undoing the first slot upgrade also clears the staged image in the formerly empty area. Use the backup from immediately before the update. It can repair an interrupted app or table write. It leaves current Vial settings, battery history and valid migrated credentials intact, including when the old firmware does not reference those partitions. It does not restore a destroyed bootloader or a lost identity after a mass erase. In those cases stop and use the original [bench recovery procedure](../BUILD.md). Do not use someone else's backup.
+Reinsert the same receiver with BOOT held. Select **Full backup & update**, enter the original password and open **Recover this receiver**. Select the prior encrypted backup. **Restore firmware** rechecks the MAC, bootloader and identity and restores the previous app if damaged, restores the boot selection and repairs the table if necessary. Undoing the first slot upgrade also clears the staged image in the formerly empty area. Use the backup from immediately before the update. It can repair an interrupted app or table write. It leaves current Vial settings, battery history and valid migrated credentials intact, including when the old firmware does not reference those partitions. It does not restore a destroyed bootloader or a lost identity after a mass erase. In those cases stop and use the original [bench recovery procedure](../BUILD.md). Do not use someone else's backup.
 
 ## Trust boundary
 
@@ -53,7 +71,7 @@ The page handles readable flash and keys in memory. Trust the computer, browser,
 - The ESP32-S3 ROM USB filter is 303a:1001. The chip, MAC, security settings, flash size, existing bootloader and partition map are checked before installation. No bootloader, NVS, RMK store or history writes are authorized by the installer.
 - Each read requests up to 16 KiB and checks the stub’s MD5 transfer checksum before accepting the block. Release recognition still uses SHA-256. See Espressif’s [flash read protocol](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/advanced-topics/serial-protocol.html).
 - Migration checks the ESP checksum and appended SHA-256, masks the exact known compiler address literals and two provisioning slots and checks the resulting image digest. A mismatched duplicate address, invalid record, nonempty destination or unknown build stops installation. The validated identity is written first to 0xe7f000, followed by the partition table at 0x8000, the inactive slot at 0x310000 or 0x610000 and the boot record at 0x910000 or 0x911000. The 512 KiB history starts at 0xe80000. Settings stay at 0xf00000.
-- Backups use AES-256-GCM with a random salt and nonce, PBKDF2-SHA256 with 600,000 iterations and the MAC as authenticated data. The installer decrypts and compares the selected backup to the full flash before enabling installation. It compares the device again before writing and verifies all regions afterward. This is a single-slot installation. Losing power can require manual recovery.
+- Backups use AES-256-GCM with a random salt and nonce, PBKDF2-SHA256 with 600,000 iterations and the MAC as authenticated data. In Full backup mode the installer decrypts and compares the selected backup to the full flash before enabling installation. It compares the device again before writing and verifies all regions afterward. Losing power during the first partition table change can require manual recovery.
 
 ## Maintainers
 

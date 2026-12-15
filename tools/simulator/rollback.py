@@ -27,10 +27,12 @@ def prepare(target, fallback=False):
     target.write_bytes(image)
 
 
-def confirmed(target, fallback=False):
+def confirmed(target, fallback=False, update=False):
     image = target.read_bytes()
     if image[META:META + 32] != entry(1, 2):
         raise RuntimeError(f"Expected VALID after USB enumeration, got {image[META+24]}")
+    if update and image[META + 4096:META + 4128] != entry(2, 2):
+        raise RuntimeError("Quick update did not boot and confirm the second slot")
     if fallback and image[META + 4096:META + 4128] != entry(2, 4):
         raise RuntimeError("Failed second trial was not aborted")
     (target.parent / "confirmed").touch()

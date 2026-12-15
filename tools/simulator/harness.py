@@ -137,8 +137,16 @@ async def main():
             task.result()
         usb = port()
         fallback = os.environ["CASE"] == "fallback"
-        trial = fallback or os.environ["CASE"] == "trial"
-        if trial:
+        update = os.environ["CASE"] == "update"
+        trial = fallback or update or os.environ["CASE"] == "trial"
+        if update:
+            # Stage the second slot with the same code that the browser runs.
+            stage = await asyncio.create_subprocess_exec(
+                "node", HERE / "update.mjs", out / "trial.bin",
+            )
+            if await asyncio.wait_for(stage.wait(), 30):
+                raise RuntimeError("Quick update staging failed")
+        elif trial:
             from rollback import prepare
             prepare(out / "trial.bin", fallback)
         proc = await asyncio.create_subprocess_exec(
@@ -225,7 +233,7 @@ async def main():
                         # Allow a clean emulator exit to flush the virtual SPI flash.
                         await asyncio.wait_for(proc.wait(), 100)
                         from rollback import confirmed
-                        confirmed(out / "trial.bin", fallback)
+                        confirmed(out / "trial.bin", fallback, update)
                     if os.environ["CASE"] == "display":
                         await asyncio.wait_for(button.wait(), 15)
                         await asyncio.sleep(1)
