@@ -46,6 +46,7 @@ class AcceptListController(Controller):
 class Bridge:
     def __init__(self):
         self.q = asyncio.Queue()
+        self.credit = asyncio.Event()
 
     def on_packet(self, data):
         if len(data) >= 6 and data[:2] == b"\x04\x0e":
@@ -55,6 +56,9 @@ class Bridge:
     async def incoming(self, reader, controller):
         while True:
             n = int.from_bytes(await reader.readexactly(2), "little")
+            if n == 0:
+                self.credit.set()
+                continue
             assert 0 < n < 1030
             controller.on_packet(await reader.readexactly(n))
 
@@ -73,9 +77,10 @@ class Bridge:
                 data = await self.q.get()
                 frame = len(data).to_bytes(2, "little") + data
                 for i in range(0, len(frame), 56):
+                    self.credit.clear()
                     writer.write(frame[i : i + 56])
                     await writer.drain()
-                    await asyncio.sleep(0.006)
+                    await asyncio.wait_for(self.credit.wait(), timeout=12)
         finally:
             incoming.cancel()
             result = await asyncio.gather(incoming, return_exceptions=True)

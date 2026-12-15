@@ -4,7 +4,29 @@ pub const SECTOR: u32 = 4096;
 pub const SIZE: u32 = 128 * SECTOR;
 pub const BASE: u32 = 0xe80000;
 /// Reject older or overlapping partition maps before enabling any history access.
-pub fn allocated(table: &[u8; 192]) -> bool {
+pub fn allocated(table: &[u8]) -> bool {
+    if table.len() < 192 {
+        return false;
+    }
+    if table[108..117] == *b"identity\0" {
+        // The browser layout inserts one identity sector before the log.
+        if table.len() < 224
+            || table[96..100] != [0xaa, 0x50, 1, 6]
+            || table[100..104] != (BASE - SECTOR).to_le_bytes()
+            || table[104..108] != SECTOR.to_le_bytes()
+            || table[124..128] != [0; 4]
+        {
+            return false;
+        }
+        let mut standard = [0; 192];
+        standard[..96].copy_from_slice(&table[..96]);
+        standard[96..].copy_from_slice(&table[128..224]);
+        return standard_layout(&standard);
+    }
+    standard_layout(table)
+}
+
+fn standard_layout(table: &[u8]) -> bool {
     let fields = [
         (0x9000, 0x6000),
         (0xf000, 0x1000),

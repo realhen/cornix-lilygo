@@ -42,12 +42,14 @@ const fake=Object.assign(new EventTarget(),{
       if(id!==0||!fixed||m<1||m>60||packet.join(',')!==[3,240,67,78,83,33,m,255^m,73,68,76,69,...Array(20).fill(0)].join(','))badQuery=true;
       writes++;
       if(response!=='failed'&&response!=='mismatch')minutes=m;}
-    }else if(id!==0||packet.length!==32||!['X','T','B','S','P','D'].includes(kind)||
+    }else if(id!==0||packet.length!==32||!['X','T','B','S','P','D','V'].includes(kind)||
       packet.join(',')!==[2,240,67,78,kind.charCodeAt(0),63,...Array(26).fill(0)].join(','))badQuery=true;
     if(response==='timeout')return;
     if(response==='busy')throw Error('busy');
     const v=new DataView(packet.slice().buffer);
-    if(kind==='D'&&deviceColors){
+    if(kind==='V'){
+      new Uint8Array(v.buffer).set([49,1,2,3,1,2,3,0,0,0],5);
+    }else if(kind==='D'&&deviceColors){
       const raw=new Uint8Array(v.buffer),data=colorBytes(deviceColors);
       raw.fill(0,5);raw[5]=49;raw.set(data,8);v.setUint16(22,crc16(data),true);
       if(response==='powerCorrupt')raw[8]^=32;
@@ -188,6 +190,7 @@ TEST = """<script>
   }
   deviceColors=palettes[0].slice();
   await connect('powerDisplay');
+  check($('firmware').textContent==='Receiver 1.2.3 · Left 1.2.3 · Right —','firmware versions');
   check(!$('display').hidden&&$('saveColors').disabled&&$('colors').childElementCount===7,'display editor');
   check(document.documentElement.scrollWidth<=innerWidth,'palette fits viewport');
   const pixels=()=>$('lcd').getContext('2d').getImageData(0,0,160,80).data;

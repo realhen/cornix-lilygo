@@ -61,7 +61,7 @@ def adapters(work, receiver):
     subprocess.run([*cargo, "tree", "--offline", "--depth", "0"], cwd=receiver, check=True)
 
 
-def build(work, archive, boot):
+def build(work, archive, boot, browser=False):
     os.umask(0o077)
     work = work.resolve()
     if ROOT in work.parents or any((p / ".git").exists() for p in work.parents):
@@ -75,9 +75,7 @@ def build(work, archive, boot):
     subprocess.run(
         [
             sys.executable,
-            "scripts/prepare.py",
-            "--set",
-            private,
+            *(["scripts/prepare_browser.py"] if browser else ["scripts/prepare.py", "--set", private]),
             *(["--archive", archive.resolve()] if archive else []),
         ],
         cwd=source,
@@ -93,6 +91,9 @@ def build(work, archive, boot):
     adapters(work, receiver)
     for script in ["build_lilygo.sh", "build_halves.sh"]:
         subprocess.run(["bash", "scripts/" + script], cwd=source, check=True)
+    if browser:
+        subprocess.run(["node", "installer/simulate.mjs", work], cwd=source, check=True)
+        return
     subprocess.run(
         [
             sys.executable,
@@ -121,5 +122,6 @@ if __name__ == "__main__":
     parser.add_argument("lab", type=Path, help="new directory outside any checkout")
     parser.add_argument("--archive", type=Path, help="cached pinned RMK tarball")
     parser.add_argument("--boot", type=Path, help="cached, checksum-verified bootloader")
+    parser.add_argument("--browser", action="store_true", help="Simulate the browser edition and UF2 packager")
     args = parser.parse_args()
-    build(args.lab, args.archive, args.boot)
+    build(args.lab, args.archive, args.boot, args.browser)

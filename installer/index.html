@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-@HASH@'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Firmware · ESP32 RMK Dongle</title>
+<style>
+:root{color-scheme:dark;--bg:#10171b;--card:#182328;--edge:#334249;--mint:#86e4c9;--muted:#b2c1c7;--warn:#ffcb7a}
+*{box-sizing:border-box}body{background:var(--bg);color:#eff5f3;font:15px/1.52 system-ui;margin:0}
+main{max-width:770px;padding:24px 20px 60px;margin:auto}header,.row,nav{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+nav{justify-content:start}header{padding-bottom:18px;border-bottom:1px solid var(--edge)}
+h1,h2,p{margin:0}h1{font-size:20px}h2,summary{font-size:16px;font-weight:600}a,output{color:var(--mint)}
+section,details{border:1px solid var(--edge);border-radius:14px;padding:20px;background:var(--card);margin-top:16px}
+p,li{color:var(--muted)}ol{padding-left:20px}li+li,p,nav,progress{margin-top:10px}
+button,input{min-height:40px;min-width:0;max-width:100%;border:1px solid #496168;border-radius:8px;padding:8px 13px;background:#203035;color:inherit;font:inherit}
+input{background:var(--bg);width:100%;margin-top:5px}button,summary{cursor:pointer}
+button{font-size:14px;font-weight:600}button:disabled{opacity:.45;cursor:default}.main{background:var(--mint);color:#0c211d}
+button:focus-visible,summary:focus-visible{outline:3px solid var(--warn)}
+label{display:block;margin:12px 0}#state{color:var(--mint);overflow-wrap:anywhere}#state.error,.warn{color:var(--warn)}
+progress{width:100%;accent-color:var(--mint)}small{font-size:13px;color:var(--muted)}[hidden]{display:none!important}
+</style>
+</head>
+<body><main>
+<header><h1>Receiver firmware</h1><a href="../">Back to dashboard</a></header>
+<section>
+<div class="row"><h2>LilyGO T-Dongle S3</h2><output id="latest">Checking release…</output></div>
+<small>16 MiB · Cornix LP · Standard receiver</small>
+<ol><li>Keep another keyboard available. Close Vial and disconnect the dashboard.</li>
+<li>Hold BOOT while plugging in the LilyGO, then release. Leave both halves on battery.</li>
+<li>Choose the Espressif USB JTAG/serial port. Keep this tab open until verification finishes.</li></ol>
+<nav><button id="connect" class="main" disabled>Connect receiver</button><button id="close" hidden>Disconnect</button></nav>
+<p id="state" role="status" aria-live="polite">Preparing the updater…</p>
+<progress id="progress" hidden max="1"></progress>
+</section>
+<section id="device" hidden>
+<div class="row"><h2 id="mode">Receiver</h2><small id="mac"></small></div>
+<p id="description"></p>
+<label for="pass">Backup password <small>· 12 characters minimum</small>
+<input id="pass" type="password" autocomplete="new-password" minlength="12"></label>
+<small>Keep the password and the encrypted 16 MiB backup. Recovery needs both.</small>
+<div id="normal" hidden>
+<nav><button id="backup">Save backup</button><button id="verify">Verify saved file</button>
+<button id="install" class="main" disabled>Install update</button></nav>
+<p id="next"></p>
+</div>
+<details id="restorePanel">
+<summary>Recover this receiver</summary>
+<p>Enter the original password above, then choose a backup from this device. Restoration replaces firmware and restores the previous partition layout. It leaves battery history and Vial settings in place.</p>
+<nav><button id="load">Choose backup</button><button id="restore" disabled>Restore firmware</button></nav>
+</details></section>
+<details id="halves" hidden><summary>Update Cornix halves</summary>
+<p>Optional for the display update. Install the receiver first. Each UF2 contains private keys for one side. Keep it off shared drives.</p>
+<ol><li>Download only the side you’re updating. Connect that half alone and double-tap its reset.</li>
+<li>Confirm the Cornix boot drive, then copy the matching UF2 to it. Wait for the drive to eject.</li>
+<li>Repeat for the other side. Reconnect the LilyGO normally and check versions on the dashboard.</li></ol>
+<nav><button id="left">Download left UF2</button><button id="right">Download right UF2</button></nav>
+</details>
+<details><summary>Compatibility and privacy</summary>
+<p>Supports the standard PR #9 power build and recognized browser releases. Stock bridges, experimental profiles and other builds are unsupported. The first migration reserves a private identity sector and battery log. Later releases replace only the app.</p>
+<p>Use a trusted computer. This page handles your keys in memory. It bundles the release and serial driver locally and does not upload device data. Backups are encrypted. The board’s flash and exported half files remain readable.</p>
+</details>
+<input type="file" id="file" accept=".lgobak" hidden>
+</main><script src="./@SCRIPT@" integrity="sha256-@HASH@"></script></body></html>

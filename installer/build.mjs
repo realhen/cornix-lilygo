@@ -1,0 +1,63 @@
+// Only public, unprovisioned images from a clean browser build may enter Pages.
+import {readFileSync as read,writeFileSync as write,mkdirSync,existsSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {build} from 'esbuild';
+import {check,espSize,sha} from './core.mjs';
+import {fileURLToPath} from 'node:url';
+
+process.chdir(fileURLToPath(new URL('.',import.meta.url)));
+const pages='../docs/update', dist='../dist/secure-templates';
+const version=read('VERSION','utf8').trim();
+const output='../dist/browser/v'+version;
+const files={
+  app:read(dist+'/receiver/esp32-rmk-dongle.app.bin'),
+  table:read(dist+'/receiver/esp32-rmk-dongle.table.bin'),
+  left:read(dist+'/halves/cornix-left.bin'),
+  right:read(dist+'/halves/cornix-right.bin')
+};
+for (const file of Object.values(files)) {
+  check(!file.includes('/Users/') && !file.includes('/home/'),'Rebuild with path remapping');
+}
+check(/^\d+\.\d+\.\d+$/.test(version),'Invalid version');
+check(await espSize(files.app)===files.app.length && files.app.includes('CNX-ID01') &&
+  !files.app.includes("CNX-LTK-RX"),
+  'Refusing embedded receiver credentials or non-browser app');
+check(files.table.length===3072 && files.table.includes('identity\0') &&
+  files.table.readUInt32LE(100)===0xe7f000 && files.table.readUInt32LE(104)===4096,'Incorrect partition map');
+for (const side of [files.left,files.right]) {
+  for (const [tag,length] of [['CNX-ADDRESS-V01!',12],['CNX-LTK-NRF-V01!',36]]) {
+    const index=side.indexOf(tag);
+    check(index>=0 && index===side.lastIndexOf(tag) &&
+      side.subarray(index+16,index+16+length).equals(Buffer.alloc(length)),'Unsafe half image');
+  }
+}
+check(!files.left.equals(files.right),'Identical side templates');
+const manifest={version};
+for(const [name,bytes] of Object.entries(files)) manifest[name]={size:bytes.length,sha256:await sha(bytes)};
+const versions=existsSync(pages+'/versions.json')?JSON.parse(read(pages+'/versions.json')):{};
+if(versions[version])check(versions[version]===manifest.app.sha256,'Bump VERSION before changing a published app.');
+versions[version]=manifest.app.sha256;
+manifest.known=Object.values(versions);
+const result=await build({absWorkingDir:process.cwd(),entryPoints:['ui.mjs'],bundle:true,platform:'browser',minify:true,write:false,
+  legalComments:'inline',plugins:[{name:'verified-images',setup(b){
+    b.onResolve({filter:/^\.\/(release\.json|\w+\.img)$/},args=>({path:args.path.slice(2),namespace:'firmware'}));
+    b.onLoad({filter:/.*/,namespace:'firmware'},args=>args.path==='release.json'?
+      {contents:JSON.stringify(manifest),loader:'json'}:{contents:files[args.path.split('.')[0]],loader:'binary'});
+  }}]});
+const bundle=result.outputFiles[0].contents;
+const hash=createHash('sha256').update(bundle).digest('base64');
+const script='installer.js';
+const html=read('index.html','utf8').replaceAll('@HASH@',hash).replace('@SCRIPT@',script);
+const notices=['esptool-js/LICENSE','pako/LICENSE','atob-lite/LICENSE.md']
+  .map(path=>path+'\n\n'+read('node_modules/'+path,'utf8')).join('\n\n');
+for (const dir of [pages,output]) {
+  mkdirSync(dir,{recursive:true});
+  write(dir+'/'+script,bundle);
+  write(dir+'/index.html',html);
+  write(dir+'/LICENSES.txt',notices);
+  write(dir+'/versions.json',JSON.stringify(versions,null,2)+'\n');
+  write(dir+'/manifest.json',JSON.stringify(manifest,null,2)+'\n');
+}
+write(output+'/SHA256SUMS',(await Promise.all([script,'index.html','manifest.json','versions.json','LICENSES.txt']
+  .map(async name=>await sha(read(output+'/'+name))+'  '+name))).join('\n')+'\n');
+console.log('Built public installer v'+version+' with no owner files.');

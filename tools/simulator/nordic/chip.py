@@ -114,7 +114,17 @@ class CPU:
         assert template.count(tag) == 1
         slot = template.index(tag) + len(tag)
         assert app[slot : slot + 4] == b"C3X" + bytes([side])
-        assert app[:slot] + bytes(36) + app[slot + 36 :] == template.ljust(len(app), b"\xff")
+        blank = bytearray(app)
+        blank[slot:slot+36] = bytes(36)
+        marker = b"CNX-ADDRESS-V01!"
+        if marker in template:
+            index = template.index(marker) + len(marker)
+            with (ROOT / "receiver.bin").open("rb") as f:
+                f.seek(0xe7f000 + 8)
+                addresses = f.read(18)
+            assert app[index:index+12] == addresses[:6] + addresses[6+side*6:12+side*6]
+            blank[index:index+12] = bytes(12)
+        assert blank == template.ljust(len(app), b"\xff")
         if uicr is None:
             print(
                 self.name,

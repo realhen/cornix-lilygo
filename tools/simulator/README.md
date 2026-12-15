@@ -2,6 +2,8 @@
 
 Run this before flashing a change to the standard Cornix LP firmware. No keyboard, USB device, Bluetooth adapter or owner credentials are needed. The simulator uses local sockets and dynamically translated ARM instructions.
 
+Use `bash tools/simulator/verify.sh --browser` with Node 22 to build the public receiver, provision disposable identity bytes and run both locally generated UF2s. The simulator also checks version reports. Rebuild existing labs before running the new harness. The UART bridge now waits for a receive credit after each chunk to avoid dropping bytes while the simulated CPU is writing flash.
+
 ## Run all five scenarios
 
 Start in the repository root with the [firmware toolchain](../../BUILD.md#toolchain) installed and the espup environment sourced. Use Python 3.13 in a virtual environment. The installer knows the Espressif 1.5.0 archives for Apple Silicon and Linux x86-64 and ARM64. The reference run used Apple Silicon.
