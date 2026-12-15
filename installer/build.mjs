@@ -64,7 +64,7 @@ const bundle=result.outputFiles[0].contents;
 const hash=createHash('sha256').update(bundle).digest('base64');
 const script='installer.js';
 const html=read('index.html','utf8').replaceAll('@HASH@',hash).replace('@SCRIPT@',script);
-const notices=['esptool-js/LICENSE','pako/LICENSE','atob-lite/LICENSE.md']
+const notices=['@noble/hashes/LICENSE','esptool-js/LICENSE','pako/LICENSE','atob-lite/LICENSE.md']
   .map(path=>path+'\n\n'+read('node_modules/'+path,'utf8')).join('\n\n');
 for (const dir of [pages,output]) {
   mkdirSync(dir,{recursive:true});

@@ -7,6 +7,7 @@
     "test": "cd .. && node installer/serial_test.mjs && node installer/drive_test.mjs && node installer/test.mjs && node installer/browser_test.mjs"
   },
   "dependencies": {
+    "@noble/hashes": "1.8.0",
     "esbuild": "0.28.2",
     "esptool-js": "0.7.1"
   },

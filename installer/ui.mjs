@@ -1,6 +1,7 @@
 import {SIZE,check,equal,verifyRelease,inspect,verifyBoard,updatePlan,rollbackPlan,apply,halfImage} from './core.mjs';
 import {seal,openBackup} from './backup.mjs';
 import {flashHalf} from './drive.mjs';
+import {trackRead} from './progress.mjs';
 import {connect} from './serial.mjs';
 import manifest from './release.json';
 import app from './app.img';
@@ -25,7 +26,7 @@ function render() {
   $('connect').disabled=busy||!release||!navigator.serial;
   $('install').disabled=busy||!verified||state?.current;
   $('restore').disabled=busy||!restoreFile;
-  $('progress').hidden=!busy;
+  $('progress').hidden=!busy && $('metrics').hidden;
 }
 async function disconnect() {
   const old=port;
@@ -39,14 +40,19 @@ async function disconnect() {
 async function task(fn) {
   if(busy)return;
   busy=true;
+  $('metrics').hidden=true;
   $('progress').removeAttribute('value');
   render();
   try {await fn();}
   catch(error) {
     const recovery=writing;
-    if(recovery || !flash) await disconnect();
-    status(recovery?'Write interrupted or verification failed. Re-enter BOOT mode and recover using your saved backup.':
-      error.name==='NotFoundError'?'No port selected.':error.message,true);
+    const readFailed=error instanceof ReadError;
+    if(recovery || readFailed || !flash) await disconnect();
+    if(recovery) {
+      status((readFailed?error.message+' ':'')+'Write interrupted or verification failed. Re-enter BOOT mode and recover using your saved backup.',true);
+    } else if(readFailed) {
+      status(error.message+' No flash writes started. Replug the LilyGO with BOOT held, release it and reconnect.',true);
+    } else status(error.name==='NotFoundError'?'No port selected.':error.message,true);
   } finally {busy=writing=false;render();}
 }
 function save(name,data) {
@@ -66,17 +72,30 @@ function describe() {
     'No installation is available. Recovery requires a valid backup from this same receiver.';
   $('install').textContent=state?.legacy?'Migrate and install':'Install update';
 }
-function progress(label) {
+class ReadError extends Error {}
+async function readReceiver(label,at=0,length=SIZE) {
   status(label);
-  return fraction=>{$('progress').value=fraction;};
+  const tracker=trackRead(length);
+  let ok=false;
+  try {
+    const bytes=await port.read(at,length,tracker.packet);
+    ok=true;
+    return bytes;
+  } catch(error) {
+    const reason=/serial data stream stopped|no serial data received/i.test(error.message)?
+      'USB timed out waiting for data.':error.message;
+    throw new ReadError(label+' stopped. '+reason);
+  } finally {
+    tracker.finish(ok);
+  }
 }
 $('connect').onclick=()=>task(async()=>{
   status('Checking chip and flash…');
   port=await connect();
   mac=await port.mac();
-  const first=await port.read(0,SIZE,progress('Reading receiver · pass 1 of 2'));
+  const first=await readReceiver('Reading receiver · pass 1 of 2');
   await verifyBoard(first);
-  const second=await port.read(0,SIZE,progress('Comparing backup · pass 2 of 2'));
+  const second=await readReceiver('Comparing backup · pass 2 of 2');
   check(equal(first,second) && mac===await port.mac(),'Flash reads differ. Reconnect and try again.');
   flash=first;
   try {
@@ -126,13 +145,16 @@ async function install(restore) {
   const plan=restore?await rollbackPlan(flash,restoreFile,release):updatePlan(state,release);
   check(restore?restoreFile:verified && plan.length,'Verify a backup first.');
   if(!confirm((restore?'Restore the previous firmware':'Install v'+release.version)+' on '+mac+'? Keep USB connected.'))return;
-  check(equal(flash,await port.read(0,SIZE,progress('Rechecking receiver before writing…'))),
+  check(equal(flash,await readReceiver('Rechecking receiver before writing')),
     'Device contents changed. Disconnect and start again.');
   $('progress').removeAttribute('value');
   writing=true;
-  await apply(port,plan,mac,status);
+  await apply(port,plan,mac,label=>{
+    $('progress').removeAttribute('value');
+    status(label);
+  },(at,length)=>readReceiver('Checking written data',at,length));
   for(const [at,bytes] of plan) flash.set(bytes,at);
-  const result=await port.read(0,SIZE,progress('Verifying firmware, settings and untouched regions…'));
+  const result=await readReceiver('Verifying firmware, settings and untouched regions');
   // Erase padding at the end of the application belongs to the replaced app.
   for (const [at,bytes] of plan) flash.fill(255,at+bytes.length,at+Math.ceil(bytes.length/4096)*4096);
   check(equal(result,flash),'Readback does not match.');

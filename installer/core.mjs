@@ -176,7 +176,7 @@ export async function rollbackPlan(flash,backup,release) {
   return plan;
 }
 
-export async function apply(device,plan,mac,progress) {
+export async function apply(device,plan,mac,progress,readBack=(at,n)=>device.read(at,n)) {
   check(await device.mac()===mac,'Receiver changed. Reconnect.');
   for (const [at,data] of plan) {
     check((at===APP && data.length>0 && data.length<=0x300000) ||
@@ -188,7 +188,7 @@ export async function apply(device,plan,mac,progress) {
     bytes.set(data);
     progress('Writing '+(at===ID?'identity':at===TABLE?'partition table':'receiver firmware'));
     await device.write(at,bytes);
-    check(equal(await device.read(at,bytes.length),bytes),'Flash verification failed. Restore the saved backup.');
+    check(equal(await readBack(at,bytes.length),bytes),'Flash verification failed. Restore the saved backup.');
   }
 }
 
