@@ -1,6 +1,6 @@
-use cornix_receiver_core::status_light::{OFF, Rgb, StatusLight};
 use embassy_time::Instant;
 use esp_hal::gpio::Output;
+use esp32_rmk_dongle_core::status_light::{OFF, Rgb, StatusLight};
 use rmk::event::{KeyboardEvent, KeyboardEventSource, PeripheralConnectedEvent, SleepStateEvent};
 use rmk::macros::processor;
 use rmk::types::connection::UsbState;

@@ -2,8 +2,8 @@
 name = "cornix-split-halves"
 version = "0.2.0"
 authors = ["Haobo Gu <haobogu@outlook.com>"]
-description = "Keyboard firmware written in Rust"
-repository = "https://github.com/rmk-rs/rmk"
+description = "Cornix LP keyboard halves for ESP32 RMK Dongle"
+repository = "https://github.com/realhen/cornix-lilygo"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 

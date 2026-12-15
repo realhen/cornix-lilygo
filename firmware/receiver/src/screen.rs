@@ -1,5 +1,4 @@
 // LilyGO T-Dongle-S3 ST7735 SPI panel; only the display uses these GPIOs.
-use cornix_receiver_core::{ButtonAction, HEIGHT, PairButton, ReceiverStatus, Side, WIDTH};
 use embassy_time::Instant;
 use embedded_hal::spi::SpiBus as _;
 use esp_hal::{
@@ -8,6 +7,7 @@ use esp_hal::{
     gpio::{Input, Output},
     spi::master::Spi,
 };
+use esp32_rmk_dongle_core::{ButtonAction, HEIGHT, PairButton, ReceiverStatus, Side, WIDTH};
 use rmk::event::{
     ConnectionStatusChangeEvent, LayerChangeEvent, PeripheralBatteryEvent,
     PeripheralConnectedEvent, SleepStateEvent,

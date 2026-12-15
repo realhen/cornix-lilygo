@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-PylYhlHuQBC4BK72CJb2v4w9mxxK9b9bz0FAwnylT5A='; base-uri 'none'; form-action 'none'; connect-src 'none'">
-<title>Cornix LP · Bluetooth configurator</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-jn5KSbW+wOFm+tWIEuSQLr/VMx3jDZrNX1TY50LFl+U='; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<meta name="description" content="Connect your ESP32 RMK Dongle over USB to check each keyboard half, adjust Bluetooth timing and set the sleep timer.">
+<title>ESP32 RMK Dongle · Bluetooth configurator</title>
 <style>
 :root{color-scheme:dark;--bg:#10171b;--paper:#182328;--edge:#334249;--muted:#abbaC0;--ink:#eff5f3;--mint:#86e4c9;--gold:#ffcb7a;--red:#ff9b8c;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
 *{box-sizing:border-box}
@@ -125,7 +126,7 @@ input::file-selector-button{font-size:13px;padding:7px 10px;margin-right:8px}
 </style>
 </head>
 <body><main>
-<header><div class="brand"><h1><svg viewBox="0 0 44 22" aria-hidden="true"><path d="M0 3h5v5H0zm7-2h5v5H7zm7 1h5v5h-5zM0 10h5v5H0zm7-2h5v5H7zm7 1h5v5h-5zm2 7h5v5h-5zM39 3h5v5h-5zm-7-2h5v5h-5zm-7 1h5v5h-5zm14 8h5v5h-5zm-7-2h5v5h-5zm-7 1h5v5h-5zm-2 7h5v5h-5z"/></svg>Cornix LP</h1><span id="mode" class="muted">Disconnected</span></div>
+<header><div class="brand"><h1><svg viewBox="0 0 44 22" aria-hidden="true"><path d="M0 3h5v5H0zm7-2h5v5H7zm7 1h5v5h-5zM0 10h5v5H0zm7-2h5v5H7zm7 1h5v5h-5zm2 7h5v5h-5zM39 3h5v5h-5zm-7-2h5v5h-5zm-7 1h5v5h-5zm14 8h5v5h-5zm-7-2h5v5h-5zm-7 1h5v5h-5zm-2 7h5v5h-5z"/></svg>ESP32 RMK Dongle</h1><span id="mode" class="muted">Disconnected</span></div>
 <div class="actions"><button id="export" disabled hidden>Save report</button><button class="primary" id="connect">Connect via USB</button></div>
 </header>
 <p id="message" role="status" class="warn"></p>
@@ -180,7 +181,7 @@ const stages=['Offline','Radio linked','Securing','Discovery','Subscribed','Read
 const failures=['None','Security','Discovery','Subscription','Setup timeout','Initial sync','Link loss','Storage'];
 const filter={vendorId:0x4c4b,productId:0x4643,usagePage:0xff60,usage:0x61};
 const localPage=window.top===window && window.isSecureContext &&
-  ((location.origin==='https://realhen.github.io'&&['/cornix-lilygo/','/cornix-lilygo/index.html'].includes(location.pathname))||['localhost','127.0.0.1','[::1]'].includes(location.hostname));
+  ((location.origin==='https://realhen.github.io'&&['/esp32-rmk-dongle/', '/esp32-rmk-dongle/index.html', '/cornix-lilygo/', '/cornix-lilygo/index.html'].includes(location.pathname))||['localhost','127.0.0.1','[::1]'].includes(location.hostname));
 function requireValue(ok,message){if(!ok)throw Error(message)}
 function set(id,value,style){const node=$(id);node.textContent=value;if(style!==undefined)node.className=style}
 function hex(n){return '0x'+n.toString(16).padStart(2,'0')}
@@ -656,7 +657,7 @@ $('export').onclick=()=>{
   if(!current)return;
   if(session&&Date.now()-session.at>gapLimit){clearLive('Stale');return}
   const url=URL.createObjectURL(new Blob([JSON.stringify(report(current),null,2)],{type:'application/json'}));
-  const a=document.createElement('a');a.href=url;a.download='cornix-'+current.source+'-report.json';a.click();
+  const a=document.createElement('a');a.href=url;a.download='esp32-rmk-dongle-'+current.source+'-report.json';a.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 const again=' Close Vial and other monitors, then reconnect.';

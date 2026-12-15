@@ -1,6 +1,6 @@
 [package]
-name = "cornix-receiver-core"
+name = "esp32-rmk-dongle-core"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Hardware-independent status and screen layout for the Cornix dual-half receiver"
+description = "Hardware-independent status and display logic for ESP32 RMK Dongle"

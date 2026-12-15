@@ -2,8 +2,8 @@
 name = "cornix-lilygo-receiver"
 version = "0.2.0"
 authors = ["Haobo Gu <haobogu@outlook.com>"]
-description = "Keyboard firmware written in Rust"
-repository = "https://github.com/rmk-rs/rmk"
+description = "ESP32 RMK Dongle receiver for the LilyGO T-Dongle S3"
+repository = "https://github.com/realhen/cornix-lilygo"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
@@ -13,7 +13,7 @@ test = false
 bench = false
 
 [dependencies]
-cornix-receiver-core = { path = "../.." }
+esp32-rmk-dongle-core = { path = "../.." }
 embassy-time = "0.5"
 embassy-usb = { version = "0.6", default-features = false }
 embedded-hal = "1"

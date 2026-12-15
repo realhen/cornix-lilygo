@@ -422,7 +422,6 @@ dependencies = [
  "bt-hci 0.11.0",
  "cc",
  "const-gen",
- "cornix-receiver-core",
  "embassy-executor",
  "embassy-time",
  "embassy-usb",
@@ -435,14 +434,11 @@ dependencies = [
  "esp-radio",
  "esp-rtos",
  "esp-storage",
+ "esp32-rmk-dongle-core",
  "json",
  "rmk",
  "xz2",
 ]
-
-[[package]]
-name = "cornix-receiver-core"
-version = "0.1.0"
 
 [[package]]
 name = "cortex-m"
@@ -1438,6 +1434,10 @@ checksum = "c2f9714c79477940e5c7848b3832af89cd3bcd79abf4067e6938ae90de187a45"
 dependencies = [
  "vcell",
 ]
+
+[[package]]
+name = "esp32-rmk-dongle-core"
+version = "0.1.0"
 
 [[package]]
 name = "esp32c2"

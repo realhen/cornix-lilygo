@@ -5,17 +5,22 @@ import hashlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = "/cornix-lilygo/"
+# Allow only the current and planned project routes during the repository rename.
+BASES = ("/esp32-rmk-dongle/", "/cornix-lilygo/")
 
 
 def build():
-    html = (ROOT/"web/Cornix-monitor.html").read_text()
+    html = (ROOT/"web/esp32-rmk-dongle.html").read_text()
     a = html.index('<details id="release"')
     b = html.index('</main>',a)
     html = html[:a]+html[b:]
     html = html[:html.index("// Offline release preflight.")]+"</script></body></html>\n"
     html = html.replace("a secure local page", "the official HTTPS configurator or localhost")
-    html = html.replace("location.protocol==='file:'||",f"(location.origin==='https://realhen.github.io'&&['{BASE}','{BASE}index.html'].includes(location.pathname))||")
+    paths = [base + page for base in BASES for page in ("", "index.html")]
+    local = "location.protocol==='file:'||"
+    if html.count(local) != 1:
+        raise ValueError("Expected one local WebHID origin check")
+    html = html.replace(local, f"(location.origin==='https://realhen.github.io'&&{paths!r}.includes(location.pathname))||")
     html = html.replace("Receiver dashboard</title>","Bluetooth configurator</title>")
     js = html.split("<script>")[1].split("</script>")[0]
     digest = base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()

@@ -3,7 +3,7 @@ mod frame;
 #[path = "../firmware/receiver/src/glyphs.rs"]
 mod glyphs;
 
-use cornix_receiver_core::{HEIGHT, ReceiverStatus, Side, WIDTH};
+use esp32_rmk_dongle_core::{HEIGHT, ReceiverStatus, Side, WIDTH};
 
 fn render(status: &ReceiverStatus) -> Vec<u8> {
     render_timer(status, None)
@@ -149,7 +149,7 @@ fn sleep_dial_yields_to_prompts_and_waits_for_a_ready_half() {
 
 #[test]
 fn tap_cycle_is_distinct_wraps_and_remembers_only_the_final_choice() {
-    use cornix_receiver_core::{ButtonAction, PairButton};
+    use esp32_rmk_dongle_core::{ButtonAction, PairButton};
     use frame::{Theme, ThemePicker};
     let mut picker = ThemePicker::default();
     assert!(!picker.loaded());
