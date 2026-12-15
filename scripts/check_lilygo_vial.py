@@ -26,9 +26,9 @@ profile.add_argument('--require-active', action='store_true', help='Require both
 parser.add_argument('--settings', action='store_true', help='Read idle timeout, remaining time and battery levels')
 args = parser.parse_args()
 tree = subprocess.check_output(['ioreg', '-p', 'IOUSB', '-w0'], text=True)
-check(tree.count('Cornix Receiver@') == 1, 'Expected exactly one Cornix Receiver')
+check(tree.count('ESP32 RMK Dongle@') == 1, 'Expected exactly one ESP32 RMK Dongle')
 matches = [d for d in hid.enumerate(0x4c4b, 0x4643)
-           if d['product_string'] == 'Cornix Receiver'
+           if d['product_string'] == 'ESP32 RMK Dongle'
            and d['usage_page'] == 0xff60 and d['usage'] == 0x61]
 check(len(matches) == 1, 'Expected one receiver Vial interface')
 dev = hid.device()

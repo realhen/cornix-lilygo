@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-9waCcdcvgllwzZohlxB2zth9tbl7Ad2r3OtJ3Ouz2Cw='; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-eqBqzW1hMwhbtaRHgoeQDDoJgJz9V/Y5yT/R7wVt1hE='; base-uri 'none'; form-action 'none'; connect-src 'none'">
 <meta name="description" content="Connect your ESP32 RMK Dongle over USB to check each keyboard half, adjust Bluetooth timing and set the sleep timer.">
 <title>ESP32 RMK Dongle · Bluetooth configurator</title>
 <style>
@@ -648,7 +648,7 @@ $('resetTrial').onclick=()=>{
   if(session&&current)render(session.trial=advance(null,current.trial.last,0));
 };
 function report({source,trial}){
-  return {format:'cornix-monitor-v1',source,units:{interval:'1.25 ms',latency:'events',timeout:'10 ms',ms:'uptime ms'},
+  return {format:'esp32-rmk-dongle-report-v1',source,units:{interval:'1.25 ms',latency:'events',timeout:'10 ms',ms:'uptime ms'},
     sides:['left','right'],status:trial.last.x,timing:trial.last.t,diagnostics:trial.last.b,settings:trial.last.settings,
     verification:source==='live'?{idle:trial.idle,wake:trial.wake,radioTimingVerified:!!trial.wake,
       evidence:wakeEvidence(trial),verified:wakeEvidence(trial)?.inputAndUsb===true}:null};
@@ -747,8 +747,8 @@ $('connect').onclick=async()=>{
     if(!devices.length)return;
     const d=devices[0];
     requireValue(devices.length===1&&d.vendorId===filter.vendorId&&d.productId===filter.productId&&
-      d.productName==='Cornix Receiver'&&d.collections.some(c=>c.usagePage===filter.usagePage&&c.usage===filter.usage)&&!d.opened,
-      'Select only the Cornix Receiver interface.');
+      d.productName==='ESP32 RMK Dongle'&&d.collections.some(c=>c.usagePage===filter.usagePage&&c.usage===filter.usage)&&!d.opened,
+      'Select only the ESP32 RMK Dongle interface.');
     const s={device:d,at:0,generation:0,busy:false};
     session=s;
     clearLive('Connecting');
@@ -760,7 +760,7 @@ $('connect').onclick=async()=>{
     d.addEventListener('inputreport',s.receive);
     $('connect').textContent='Disconnect';
     poll(s);
-  }catch(err){stop(err.name==='NotAllowedError'?'No device selected.':'Cannot open the Cornix Receiver.'+again)}
+  }catch(err){stop(err.name==='NotAllowedError'?'No device selected.':'Cannot open the ESP32 RMK Dongle.'+again)}
   finally{$('connect').disabled=false}
 };
 navigator.hid?.addEventListener('disconnect',e=>{if(session?.device===e.device)stop('Receiver unplugged.')});

@@ -23,7 +23,7 @@ import tempfile
 from package_uf2 import pack
 
 ROOT = Path(__file__).resolve().parents[1]
-RX = "cornix-lilygo-receiver.app.bin"
+RX = "esp32-rmk-dongle.app.bin"
 SIDES = ("left", "right")
 RX_TAGS = (b"CNX-LTK-RX0-V01!", b"CNX-LTK-RX1-V01!")
 HALF_TAG = b"CNX-LTK-NRF-V01!"
@@ -184,7 +184,7 @@ def release(inputs, folder, create=False, previous=None, rotate=None):
         require(load_material(folder) == material, "private set verification failed")
     destination = folder / ("release-" + secrets.token_hex(6))
     destination.mkdir(mode=0o700)
-    manifest = {"format": "cornix-release-v1", "images": []}
+    manifest = {"format": "esp32-rmk-dongle-release-v1", "images": []}
     for role, (name, data) in images.items():
         private_write(destination / name, data)
         require((destination / name).read_bytes() == data, "release readback failed")

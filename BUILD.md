@@ -74,20 +74,26 @@ Set `RELEASE` to the exact private release directory printed above. Verify its t
 ```sh
 : "${PORT:?Verify the LilyGO port again}"
 : "${RELEASE:?Set RELEASE to your verified private release directory}"
-RX=dist/secure-templates/receiver/cornix-lilygo-receiver
+RX=dist/secure-templates/receiver/esp32-rmk-dongle
 esptool --chip esp32s3 --port "$PORT" --after watchdog-reset write-flash \
   --flash-size keep --flash-mode keep --flash-freq keep \
   0x0 "$RX.boot.bin" 0x8000 "$RX.table.bin" \
-  0x10000 "$RELEASE/cornix-lilygo-receiver.app.bin"
+  0x10000 "$RELEASE/esp32-rmk-dongle.app.bin"
 ```
 
-Wait for write verification. Unplug for five seconds and reinsert normally. Approve the USB accessory if prompted. Confirm **USB OK** and **Cornix Receiver**. The configurator shows readings only after a successful USB connection.
+Wait for write verification. Unplug for five seconds and reinsert normally. Approve the USB accessory if prompted. Confirm **USB OK** and **ESP32 RMK Dongle**. The configurator shows readings only after a successful USB connection.
 
 Connect the right half alone by USB, double-tap reset and verify its UF2 volume against your records. Copy only the personalized **cornix-right.uf2** to that drive. Wait for it to finish and reboot. Switch the half on and unplug its cable. On the running LilyGO, hold BOOT until **PAIRING** appears, then release and tap J. Verify **LINKED** and typing on battery. Repeat with **cornix-left.uf2** on the left half. Use a separate keyboard until both are working. If a drive ejects during a copy, verify what was installed before retrying.
 
 After both links work, test each side alone, then left Shift with right-hand letters. Cold-start all three devices. Check re-enrollment is unnecessary. Restore your compatible layout through Vial.rocks, export it again, and compare layers, macros and encoder settings. Close Vial before using the [configurator](https://realhen.github.io/esp32-rmk-dongle/). Check both timing profiles and the first character typed after idle from each side.
 
 ## Security and recovery
+
+### Updating the USB name on an existing standard receiver
+
+The new USB product is **ESP32 RMK Dongle**. The VID, PID, Vial identity, storage layout and split protocol are unchanged. Use a fresh build with your existing private addresses and bonds. Keep a verified backup and export your Vial layout first. If your installed partition map matches this build, only the personalized `esp32-rmk-dongle.app.bin` at `0x10000` needs updating. Leave the bootloader, partition table and both halves alone. Keep using the previous firmware if you cannot recover the original credentials. For a single-keyboard experimental build, use its [matching owner directory and builder](tools/dongle/README.md) instead.
+
+### Pairing and recovery
 
 On the running receiver, hold BOOT for three seconds to open a 30-second enrollment window. A short tap changes the display theme. The receiver requires the pre-provisioned secret for each side. Matching an advertised BLE address alone cannot enroll another keyboard. These files are sensitive even after installation. There is no forward secrecy or protection against extraction from readable flash. Use a trusted USB host and never publish a personalized build, dump or bond file.
 

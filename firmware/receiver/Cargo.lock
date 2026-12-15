@@ -416,31 +416,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cornix-lilygo-receiver"
-version = "0.2.0"
-dependencies = [
- "bt-hci 0.11.0",
- "cc",
- "const-gen",
- "embassy-executor",
- "embassy-time",
- "embassy-usb",
- "embedded-hal 1.0.0",
- "esp-alloc",
- "esp-backtrace",
- "esp-bootloader-esp-idf",
- "esp-hal",
- "esp-println",
- "esp-radio",
- "esp-rtos",
- "esp-storage",
- "esp32-rmk-dongle-core",
- "json",
- "rmk",
- "xz2",
-]
-
-[[package]]
 name = "cortex-m"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1433,6 +1408,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2f9714c79477940e5c7848b3832af89cd3bcd79abf4067e6938ae90de187a45"
 dependencies = [
  "vcell",
+]
+
+[[package]]
+name = "esp32-rmk-dongle"
+version = "0.2.0"
+dependencies = [
+ "bt-hci 0.11.0",
+ "cc",
+ "const-gen",
+ "embassy-executor",
+ "embassy-time",
+ "embassy-usb",
+ "embedded-hal 1.0.0",
+ "esp-alloc",
+ "esp-backtrace",
+ "esp-bootloader-esp-idf",
+ "esp-hal",
+ "esp-println",
+ "esp-radio",
+ "esp-rtos",
+ "esp-storage",
+ "esp32-rmk-dongle-core",
+ "json",
+ "rmk",
+ "xz2",
 ]
 
 [[package]]

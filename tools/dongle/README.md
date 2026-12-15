@@ -31,11 +31,11 @@ The first switch to this protocol requires a new receiver application and both h
 - The pairing operation writes one checked record in RMK user slot `0xe4`. The timing profile and theme use `0xe2` and `0xe3`. There is no whole-storage erase in the pairing operation.
 - The receiver keeps the main branch's timing defaults, active and idle timing negotiation, per-profile timers, sleep countdown and six screen themes. The saved 15 ms awake and 50 ms asleep configuration is a custom profile. A new device still uses the standard default.
 - The shared Vial definition exposes 90 logical positions. Saved overrides for all 50 Cornix keys retain their original storage coordinates. Extra positions use separate rows that a legacy reader ignores. Remapping a shared position affects all keyboards using it. The Vial ID and compiled default layers differ from the standard receiver. Unlock positions are Q and W.
-- The Cornix display title and USB product name remain unchanged. No live settings were read for these tests. Export Vial and preserve the current firmware and settings before a hardware migration. Schema compatibility with the earlier pre-release three-slot prototype is not promised.
+- The USB product is ESP32 RMK Dongle. The keyboard display title is separate. No live settings were read for these tests. Export Vial and preserve the current firmware and settings before a hardware migration. Schema compatibility with the earlier pre-release three-slot prototype is not promised.
 
 ## Build and check
 
-Run from the Git project root on the configured Mac. The generator stages the reviewed [main revision](https://github.com/realhen/esp32-rmk-dongle/tree/2c9ab410af17e96a522015128d966f6064acdfdf) and applies this folder's extension in a new private build tree. It requires the pinned full Git history, local dependency cache, toolchains and verified bootloader described in [BUILD.md](../../BUILD.md). Set `CORNIX_BUILD_TOOLS` if the toolchain location differs. The commands never open USB.
+Run from the Git project root on the configured Mac. The generator stages the pinned [receiver revision](https://github.com/realhen/esp32-rmk-dongle/tree/af61f5bd0fd0e7e7b20655d15713aa25fbfef710) and applies this folder's extension in a new private build tree. It requires the pinned full Git history, local dependency cache, toolchains and verified bootloader described in [BUILD.md](../../BUILD.md). The wrapper looks in `.tooling` at the project root. Set `RMK_DONGLE_TOOLS` for another directory or `ESP_TOOLCHAIN` for a Rust toolchain other than `esp`. The commands never open USB.
 
 ```sh
 owner="$HOME/esp32-rmk-owner"
@@ -50,7 +50,7 @@ python3 -B tools/dongle/universal/check.py --source . --owner "$owner" \
   --receiver "$HOME/rmk-rx" --pairs "$HOME/rmk-cornix" "$HOME/rmk-corne"
 ```
 
-Keep the owner directory backed up. Each output must be a fresh directory outside Git. The private-release directory contains the application or two UF2 files and a manifest. This version uses its own offline checker. The dashboard's original three-image release verifier still expects the original manifest format.
+Keep the owner directory backed up. Each output must be a fresh directory outside Git. The private-release directory contains the application or two UF2 files and a manifest. This version uses its own offline checker. The dashboard checks standard three-image releases only.
 
 Available profiles are cornix, corne, corne-5, lily58, sofle, iris, kyria, aurora-corne, aurora-lily58, jorne, helix, lotus58 and sweep. See [wiring references](keyboard_profiles/SOURCES.md). Additional boards assume the specific nice!nano v2 configuration in the catalog. The nRF app starts at 0x1000 with settings at 0x98000–0x9ffff. Verify controller, pins, bootloader, SoftDevice and reserved regions before any physical trial.
 
