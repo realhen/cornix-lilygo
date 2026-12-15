@@ -1,0 +1,189 @@
+--- a/rmk/src/cornix_commissioning.rs
++++ b/rmk/src/cornix_commissioning.rs
+@@ -36,3 +36,35 @@
+ 
+ #[cfg(feature = "split_usb_receiver")]
+ pub use window::*;
++
++// Bench status only. No matrix state, key data, macro bytes or writable controls.
++#[cfg(feature = "split_usb_receiver")]
++pub mod status {
++    use core::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
++    pub static POLLS: AtomicU32 = AtomicU32::new(0);
++    pub static SCANS: AtomicU32 = AtomicU32::new(0);
++    pub static ENROLLED: AtomicU8 = AtomicU8::new(0);
++    pub static LINKS: AtomicU8 = AtomicU8::new(0);
++    pub static READY: AtomicU8 = AtomicU8::new(0);
++    pub static IDLE: AtomicU8 = AtomicU8::new(0);
++    pub static RX: AtomicU8 = AtomicU8::new(0);
++    pub static TX: AtomicU8 = AtomicU8::new(0);
++    pub static DROPS: AtomicU8 = AtomicU8::new(0);
++    pub static LAST_REASON: AtomicU8 = AtomicU8::new(0);
++    pub static ERRORS: AtomicU8 = AtomicU8::new(0);
++    pub static BUTTON: AtomicU8 = AtomicU8::new(0);
++    pub fn record_button(low: bool) {
++        BUTTON.store(low as u8, Relaxed);
++        POLLS.fetch_add(1, Relaxed);
++    }
++    pub fn snapshot(out: &mut [u8]) {
++        out[2..6].copy_from_slice(b"CNX1");
++        out[6..10].copy_from_slice(&POLLS.load(Relaxed).to_le_bytes());
++        out[10..14].copy_from_slice(&SCANS.load(Relaxed).to_le_bytes());
++        out[14..21].copy_from_slice(&[BUTTON.load(Relaxed), super::seconds_left(), ENROLLED.load(Relaxed),
++            LINKS.load(Relaxed), READY.load(Relaxed), crate::state::current_sleep_state() as u8, IDLE.load(Relaxed)]);
++        out[25..30].copy_from_slice(&[RX.load(Relaxed), TX.load(Relaxed), DROPS.load(Relaxed),
++            LAST_REASON.load(Relaxed), ERRORS.load(Relaxed)]);
++        out[21..25].copy_from_slice(&(embassy_time::Instant::now().as_millis() as u32).to_le_bytes());
++    }
++}
+--- a/rmk/src/host/via/mod.rs
++++ b/rmk/src/host/via/mod.rs
+@@ -62,6 +62,11 @@
+                 BigEndian::write_u16(&mut report.input_data[1..3], VIA_PROTOCOL_VERSION);
+             }
+             ViaCommand::GetKeyboardValue => {
++                #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                if report.output_data[1..6] == *b"\xf0CNX?" {
++                    crate::cornix_commissioning::status::snapshot(&mut report.input_data);
++                    return;
++                }
+                 // Check the second u8
+                 match report.output_data[1].try_into() {
+                     Ok(v) => match v {
+--- a/rmk/src/split/ble/central.rs
++++ b/rmk/src/split/ble/central.rs
+@@ -1,3 +1,7 @@
++#[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++use crate::cornix_commissioning::status as bench;
++#[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++use core::sync::atomic::Ordering::Relaxed as BENCH_ORDER;
+ use core::pin::Pin;
+ 
+ #[cfg(feature = "subrating")]
+@@ -14,7 +18,9 @@
+ use super::GattSplitMessage;
+ use crate::ble_stack::adv::Adv;
+ use crate::ble_stack::scan::{SPLIT_CENTRAL_SCAN_WINDOW, connect, scan_config, start_scan};
+-use crate::ble_stack::{CentralCmds, update_ble_phy, update_conn_params, wait_for_stack_started};
++#[cfg(not(feature = "split_usb_receiver"))]
++use crate::ble_stack::update_ble_phy;
++use crate::ble_stack::{CentralCmds, update_conn_params, wait_for_stack_started};
+ use crate::event::{EventSubscriber, SleepStateEvent, SubscribableEvent};
+ use crate::sleep::report_activity;
+ use crate::split::driver::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
+@@ -187,6 +193,7 @@
+                 *link = false;
+             }
+         }
++        bench::ENROLLED.store(enrolled[0] as u8 | ((enrolled[1] as u8) << 1), BENCH_ORDER);
+         if enrolled.iter().all(|&yes| yes) {
+             close();
+         }
+@@ -210,6 +217,7 @@
+         };
+         // Use a short attempt so the button can unlock a missing side even
+         // when the other enrolled side is powered off.
++        bench::SCANS.fetch_add(1, BENCH_ORDER);
+         match with_timeout(Duration::from_secs(2), connect(&mut central, &config)).await {
+             Ok(Ok(conn)) => {
+                 let Some(id) = HALVES
+@@ -304,10 +312,19 @@
+         async move {
+             loop {
+                 let conn = conns[id].receive().await;
++                #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                bench::LINKS.fetch_or(1 << id, BENCH_ORDER);
+                 set_peripheral_connected(id, true);
+                 if let Err(e) = run_central_manager_task(id, stack, &conn, matrix_configs[id]).await {
+                     error!("BLE central error: {:?}", e);
+                 }
++                #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                {
++                    bench::DROPS.fetch_add(1, BENCH_ORDER);
++                    bench::LINKS.fetch_and(!(1 << id), BENCH_ORDER);
++                    bench::READY.fetch_and(!(1 << id), BENCH_ORDER);
++                    bench::IDLE.fetch_and(!(1 << id), BENCH_ORDER);
++                }
+                 set_peripheral_connected(id, false);
+                 // Dropping the last handle files a disconnect request that the stack
+                 // runner serves on its own; the pause lets that finish and lets the
+@@ -499,16 +516,18 @@
+ ) -> Result<(), BleHostError<C::Error>> {
+     let client = GattClient::<C, P, 10>::new(stack, conn).await?;
+ 
+-    // Split link uses 2M PHY always.
++    // The S3 uses the negotiated 1M PHY and initial connection parameters.
++    // Avoid back-to-back link updates during service discovery.
++    #[cfg(not(feature = "split_usb_receiver"))]
+     update_ble_phy(stack, conn, PhyKind::Le2M).await;
+ 
+-    info!("Updating connection parameters for peripheral");
++    #[cfg(not(feature = "split_usb_receiver"))]
+     update_conn_params(stack, conn, &default_split_conn_params()).await;
+ 
+     let (Either3::First(e) | Either3::Second(e) | Either3::Third(e)) = select3(
+         ble_central_task(&client, conn),
+         discover_and_run_manager(id, &client, matrix_config),
+-        update_conn_params_on_sleep_change(stack, conn),
++        update_conn_params_on_sleep_change(stack, conn, id),
+     )
+     .await;
+     e
+@@ -523,6 +542,8 @@
+     let conn_events = async {
+         loop {
+             if let ConnectionEvent::Disconnected { reason } = conn.next().await {
++                #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                bench::LAST_REASON.store(reason.into_inner(), BENCH_ORDER);
+                 info!("Connection lost: {:?}", reason);
+                 break;
+             }
+@@ -558,6 +579,8 @@
+         .await?;
+     info!("Subscribing notifications");
+     let listener = client.subscribe(&message_to_central, false).await?;
++    #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++    bench::READY.fetch_or(1 << id, BENCH_ORDER);
+     let split_ble_driver = BleSplitCentralDriver {
+         listener,
+         message_to_peripheral,
+@@ -647,11 +670,17 @@
+ {
+     async fn read(&mut self) -> Result<SplitMessage, SplitDriverError> {
+         let data = self.listener.next().await;
+-        let message = postcard::from_bytes(data.as_ref()).map_err(|_| SplitDriverError::DeserializeError)?;
++        let message = postcard::from_bytes(data.as_ref()).map_err(|_| {
++            #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++            bench::ERRORS.fetch_add(1, BENCH_ORDER);
++            SplitDriverError::DeserializeError
++        })?;
+         debug!("Received split message: {:?}", message);
+ 
+         // Key events from the peripheral count as activity for sleep management
+         if matches!(message, SplitMessage::Key(_) | SplitMessage::Pointing(_)) {
++            #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++            bench::RX.fetch_add(1, BENCH_ORDER);
+             report_activity();
+         }
+ 
+@@ -691,6 +720,7 @@
+ >(
+     stack: &'b Stack<'s, C, P>,
+     conn: &Connection<'b, P>,
++    _id: usize,
+ ) -> Result<(), BleHostError<C::Error>> {
+     let mut sleep_events = SleepStateEvent::subscriber();
+ 
+@@ -726,6 +756,12 @@
+             };
+ 
+             if sent {
++                #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                if sleeping {
++                    bench::IDLE.fetch_or(1 << _id, BENCH_ORDER);
++                } else {
++                    bench::IDLE.fetch_and(!(1 << _id), BENCH_ORDER);
++                }
+                 sleeping_conn_param_applied = sleeping;
+             }
+         }

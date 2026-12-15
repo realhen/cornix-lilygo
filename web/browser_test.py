@@ -1,0 +1,357 @@
+"""Exercise the standalone monitor in headless Chrome with an isolated profile and fake WebHID."""
+import os
+import sys
+import hashlib
+import base64
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+PAGE = (HERE / "Cornix-monitor.html").read_text()
+SETUP = """<script>
+const hid=new EventTarget(), log=[];
+let config=null, balanced=false,fixed=false,minutes=5,writes=0;
+let response='active',clock=10000,openCount=0,badQuery=false,hidden=false;
+Object.defineProperty(document,'hidden',{get:()=>hidden});
+const fake=Object.assign(new EventTarget(),{
+  vendorId:0x4c4b,productId:0x4643,productName:'Cornix Receiver',
+  collections:[{usagePage:0xff60,usage:0x61}],
+  async open(){this.opened=true;openCount++},async close(){this.opened=false},
+  async sendReport(id,packet){
+    const kind=String.fromCharCode(packet[4]);
+    log.push(kind);
+    if(kind==='S'&&packet[0]===3){
+      if(config){
+        const draft=unpackConfig(Array.from(packet.slice(10,26)));
+        if(id!==0||profilePacket(draft,config).join()!==packet.join())badQuery=true;
+        if(response!=='failed')config=draft;
+        writes++;
+      }else{
+      const m=packet[6];
+      if(id!==0||!fixed||m<1||m>60||packet.join(',')!==[3,240,67,78,83,33,m,255^m,73,68,76,69,...Array(20).fill(0)].join(','))badQuery=true;
+      writes++;
+      if(response!=='failed'&&response!=='mismatch')minutes=m;}
+    }else if(id!==0||packet.length!==32||!['X','T','B','S'].includes(kind)||
+      packet.join(',')!==[2,240,67,78,kind.charCodeAt(0),63,...Array(26).fill(0)].join(','))badQuery=true;
+    if(response==='timeout')return;
+    if(response==='busy')throw Error('busy');
+    const v=new DataView(packet.slice().buffer);
+    if(kind==='X'){
+      const x=Uint8Array.from(samples[4][1]);
+      new Uint8Array(v.buffer).set(x);v.setUint32(21,clock,true);
+      if(response!=='stale')clock+=1300;
+      v.setUint8(19,+(response==='sleep'));v.setUint8(20,response==='sleep'?3:0);
+      if(fixed)v.setUint8(20,balanced?(response==='sleep'?3:response==='pending'?2:0):0);
+      if(response==='sleep')v.setUint8(26, v.getUint8(26)-2);
+      if(response==='badStatus')v.setUint8(18,4);
+      if(response==='badPrefix')v.setUint8(4,0);
+      if(config)v.setUint8(20,response==='sleep'&&!sameConfig(...pair(config))?3:0);
+    }else if(kind==='S'){
+      if(config){
+        const m=config.timers[config.mode];
+        new Uint8Array(v.buffer).fill(0,5);
+        new Uint8Array(v.buffer).set([49,m,response==='failed'?2:0,0,0,+(response==='sleep'),91,81,3,...packConfig(config)],5);
+        if(response!=='sleep')v.setUint16(8,m*60,true);
+        if(response==='corrupt'||(response==='changed'&&packet[0]===2))v.setUint8(29,v.getUint8(29)^1);
+      }else if(fixed){
+        const m=packet[0]===3?packet[6]:minutes;
+        new Uint8Array(v.buffer).fill(0,5);
+        new Uint8Array(v.buffer).set([49,m,response==='failed'?2:0,0,0,+(response==='sleep'),91,81,balanced?2:1],5);
+        if(response!=='sleep')v.setUint16(8,m*60,true);
+        if(response==='invalid')v.setUint8(6,61);
+      }
+    }else if(response!=='legacy'){
+      v.setUint8(5,49);
+      if(kind==='T'){
+        v.setUint8(6,+(response==='sleep'));v.setUint8(7,3);
+        for(const at of [8,20]){
+          const idle=response==='sleep'||(response==='pending'&&at===20);
+          v.setUint16(at,idle?16:6,true);v.setUint16(at+2,idle?200:30,true);v.setUint16(at+4,idle?1500:600,true);
+          if(fixed){v.setUint16(at,6,true);v.setUint16(at+2,99,true);v.setUint16(at+4,600,true)}
+          if(balanced){
+            v.setUint16(at,idle?16:12,true);
+            v.setUint16(at+2,idle?259:30,true);
+            v.setUint16(at+4,idle?1100:600,true);
+          }
+          if(config){
+            const [ms,n,sec]=pair(config)[+idle];
+            v.setUint16(at,ms/1.25,true);v.setUint16(at+2,n,true);v.setUint16(at+4,sec*100,true);
+            if(response==='wrongSkip'&&at===20)v.setUint16(at+2,n-1,true);
+          }
+          v.setUint8(at+6,response==='pending'&&at===20?2:1);
+        }
+        if(response==='badTiming')v.setUint8(14,7);
+        if(response==='wrongOrder')v.setUint8(4,88);
+      }else{
+        new Uint8Array(v.buffer).set([3,3,3,3,4,1],6);
+        for(const at of [12,22]){
+          v.setUint8(at,5);v.setUint8(at+1,at===12?0:2);
+          v.setUint32(at+2,123456+at-(response==='sleep'&&at===22?2:0),true);v.setUint32(at+6,at===12?4294967295:2000,true);
+        }
+        if(response==='badDiag')v.setUint8(12,10);
+        if(response==='noAuth')v.setUint8(8,1);
+        if(response==='badReady')v.setUint8(22,4);
+      }
+    }
+    if(response==='wakeMidRead'&&kind==='X'){
+      v.setUint8(19,1);v.setUint8(26,v.getUint8(26)-2);response='active';
+    }
+    this.dispatchEvent(Object.assign(new Event('inputreport'),{reportId:response==='badID'?1:0,data:v}));
+  }
+});
+hid.requestDevice=async({filters})=>{
+  if(filters.length!==1||filters[0].vendorId!==0x4c4b||filters[0].productId!==0x4643||
+    filters[0].usagePage!==0xff60||filters[0].usage!==0x61)badQuery=true;
+  return response==='cancel'?[]:[fake];
+};
+Object.defineProperty(navigator,'hid',{value:hid});
+</script>"""
+TEST = """<script>
+(async()=>{
+  let passed=0;
+  // Keep virtual time from jumping past asynchronous file reads and WebCrypto.
+  const heartbeat=setInterval(()=>{},10);
+  const check=(ok,name)=>{if(!ok)throw Error(name);passed++};
+  const wait=ms=>new Promise(done=>setTimeout(done,ms));
+  const connect=async mode=>{response=mode;await $('connect').onclick();await wait(20)};
+  const step=async mode=>{response=mode;await poll(session)};
+  const hide=value=>{hidden=value;document.dispatchEvent(new Event('visibilitychange'))};
+  check(!log.length&&openCount===0,'passive');
+  for(const [i,label] of options.entries()){
+    $('sample').value=i;$('sample').dispatchEvent(new Event('change'));
+    check($('sides').children.length===2&&document.documentElement.scrollWidth<=innerWidth,label);
+    check(!report(current).verification,'preview cannot verify');
+  }
+  check($('sides').textContent.includes('Unencrypted'),'encryption warning');
+  $('sample').value=0;preview();
+  check($('title').textContent.includes('still connecting')&&$('rx').textContent==='122','bench sample');
+  check($('trialState').textContent.includes('unavailable'),'legacy preview');
+  check(localPage,'trusted local file');
+  await connect('legacy');
+  check(log.join('')==='XTBS'&&session&&!current.trial.last.t&&!current.trial.last.b,'legacy fallback');
+  await step('legacy');check(log.join('')==='XTBSX','no repeated unsupported commands');
+  await $('connect').onclick();check(!session&&!fake.opened,'manual close');
+  fake.productName='Other';await connect('active');check(!session&&openCount===1,'wrong name');fake.productName='Cornix Receiver';
+  fake.collections[0].usage=0;await connect('active');check(!session&&openCount===1,'wrong collection');fake.collections[0].usage=0x61;
+  await connect('cancel');check(!session&&openCount===1,'cancel');
+  for(const mode of ['badID','badPrefix','badStatus','badTiming','badDiag','noAuth','badReady','wrongOrder','busy']){
+    await connect(mode);check(!session&&!fake.opened&&$('message').textContent.length>0,mode);
+  }
+  await connect('timeout');const count=log.length;
+  check(session.busy,'timeout waiting');await poll(session);check(count===log.length,'single flight');
+  await wait(2220);check(!session&&!fake.opened,'timeout closes');
+  await connect('stale');await step('stale');check(!session,'stale uptime');
+  await connect('active');
+  check(session&&$('mode').textContent.includes('Live')&&$('title').textContent.includes('ready'),'live');
+  check(current.trial.last.b.links[0].ageMs===null&&current.trial.last.b.links[1].inputs===123478,'diagnostics');
+  check(!current.trial.wake,'awake alone');
+  await step('sleep');check(current.trial.idle&&!current.trial.wake,'idle');
+  await step('pending');check(current.trial.idle&&!current.trial.wake,'late wake');
+  await step('active');check(!!current.trial.wake&&$('trialState').textContent.includes('Verified'),'verified');
+  const out=report(current);
+  check(out.verification.radioTimingVerified&&out.verification.evidence.sides.join(',')==='Right'&&out.verification.evidence.reports===2,'right wake evidence');
+  const clean=example(8),quiet=example(7);quiet.x.ms=clean.x.ms+1300;
+  const transition=()=>advance(advance(null,clean,0),quiet,1300);
+  const result=()=>report({source:'live',trial:transition()}).verification;
+  check(result().radioTimingVerified&&!result().verified,'timing only');
+  quiet.b.links[0].inputs++;
+  check(!result().verified,'no USB progress');
+  clean.x.tx=255;quiet.x.tx=1;
+  check(result().verified&&result().evidence.sides[0]==='Left'&&result().evidence.reports===2,'left wake and wrap');
+  const stale=example(9);stale.x.ms=quiet.x.ms+1300;
+  check(!advance(transition(),stale,1300).wake,'timing regressed');
+  quiet.b.links[1].inputs++;
+  check(result().evidence.sides.length===2,'two sides in sampling window');
+  check(out.verification.verified&&out.source==='live'&&!/packet|serial|firmware|vendorId|keyCode/i.test(JSON.stringify(out)),'aggregate report');
+  const oldCreate=URL.createObjectURL,oldClick=HTMLAnchorElement.prototype.click;
+  let blob,name;URL.createObjectURL=b=>{blob=b;return 'blob:mock'};HTMLAnchorElement.prototype.click=function(){name=this.download};
+  $('export').click();check(name==='cornix-live-report.json'&&JSON.parse(await blob.text()).verification.verified,'report download');
+  URL.createObjectURL=oldCreate;HTMLAnchorElement.prototype.click=oldClick;
+  $('resetTrial').click();check(!current.trial.wake&&!current.trial.idle,'restart check');
+  await step('sleep');hide(true);
+  check(!current&&!session.trial&&$('export').disabled&&$('dashboard').hidden,'hidden tab');
+  response='active';hide(false);await wait(20);check(!current.trial.wake,'resume');
+  const init=advance(null,example(8),0);
+  for(const change of [
+    s=>s.x.drops++,s=>s.x.scans++,s=>s.x.ms=1,s=>s.x.sub=1,s=>s.t.sub=1,s=>s.x.link=1,
+    s=>s.t.links[1].timeout=601,s=>s.t.links[0].latency=29,s=>s.t.links[1].phase=2,
+    s=>s.t.links[1].interval=16,s=>s.t.sleep=1,s=>s.b.ready=1,s=>s.b=null
+  ]){
+    const s=example(7);s.x.ms+=1000;change(s);check(!advance(init,s,1000).wake,'invalid cycle '+change);
+  }
+  const awake=example(7);awake.x.ms+=1000;
+  check(!advance(init,awake,5000).wake,'polling gap');
+  const mixed=example(8);mixed.t.links[1].interval=160;mixed.t.links[1].latency=20;
+  check(!advance(null,mixed,0).idle,'mixed idle');
+  const noHost=example(8);
+  for(const row of noHost.t.links){row.interval=160;row.latency=20}
+  check(!advance(advance(null,noHost,0),awake,1000).wake,'reject no-host idle');
+  const lite=example(8);lite.b=null;awake.b=null;
+  check(advance(advance(null,lite,0),awake,1000).wake,'CNT1 without CNB1');
+  hid.dispatchEvent(Object.assign(new Event('disconnect'),{device:fake}));
+  check(!session&&!fake.opened&&current.source==='saved','detach');
+  check(!badQuery&&!writes&&$('save').disabled,'read-only queries');
+  fixed=true;await connect('active');
+  check($('minutes').value==='5'&&$('count').textContent==='05:00'&&$('sides').textContent.includes('91%'),'settings and battery');
+  check($('save').disabled&&!$('minutes').disabled,'unchanged disabled');
+  const chooseTime=m=>{$('minutes').value=m;$('minutes').onchange()};
+  chooseTime(10);await step('active');
+  check(!writes&&$('minutes').value==='10'&&!$('save').disabled,'draft across polls');
+  const inProgress=poll(session);
+  await Promise.all([inProgress,$('save').onclick(),$('save').onclick()]);
+  check(writes===1&&minutes===10&&current.trial.last.settings.minutes===10&&$('save').disabled&&$('settingNote').textContent.includes('verified'),'single verified save');
+  await step('sleep');check(current.trial.idle&&$('count').textContent==='Zzz','fixed asleep');
+  await step('active');check(report(current).verification.verified,'fixed wake');
+  await step('sleep');await step('wakeMidRead');
+  check(report(current).verification.verified,'wake during four-part read');
+  await step('sleep');await step('pending');
+  await step('active');check(report(current).verification.verified,'confirmed after pending');
+  const changed=example(7);changed.x.ms+=1000;changed.settings.minutes=3;
+  check(!advance(init,changed,1000).wake,'timer change resets trial');
+  const incoherent=example(7);incoherent.x.idle=3;
+  check(!confirmed(incoherent,false),'fixed cannot confirm stale slow-link flags');
+  const foreign=example(7);foreign.x.saved=0;
+  check(!confirmed(foreign,false),'saved and enrolled masks must agree');
+  $('showDetails').click();check($('showDetails').ariaExpanded==='true','open details');
+  await step('active');check(getComputedStyle(document.querySelector('.list')).display!=='none','details stay open');
+  $('showDetails').click();
+  await $('connect').onclick();await connect('active');
+  check($('minutes').value==='10'&&$('save').disabled&&writes===1,'reload from device');
+  chooseTime(5);response='failed';await $('save').onclick();
+  check(!session&&minutes===10&&$('message').textContent.includes('unconfirmed'),'failed save');
+  await connect('active');chooseTime(5);response='mismatch';await $('save').onclick();
+  check(!session&&minutes===10&&$('message').textContent.includes('readback'),'readback mismatch');
+  await connect('invalid');check(!session&&$('save').disabled,'invalid settings');
+  check(!badQuery&&writes===3,'strict query and write frames');
+  await connect('active');chooseTime(5);
+  const reading=poll(session),saving=$('save').onclick();
+  hide(true);await Promise.all([reading,saving]);check(writes===3&&!current,'hidden before save cancels write');
+  hide(false);await wait(20);check(current.trial.last.settings.minutes===10&&$('save').disabled,'hidden save draft cleared');
+  chooseTime(5);response='timeout';const slow=$('save').onclick();
+  hid.dispatchEvent(Object.assign(new Event('disconnect'),{device:fake}));
+  await slow;check(!session&&$('save').disabled&&writes===4,'detach during save without retry');
+  await connect('active');check(writes===4&&$('minutes').value==='5','reopen queries instead of retrying');
+  await $('connect').onclick();
+  balanced=true;
+  await connect('active');
+  check(confirmed(current.trial.last,false)&&$('sides').textContent.includes('465 ms'),'balanced active');
+  await step('sleep');
+  check(current.trial.idle&&$('sides').textContent.includes('5.2 s'),'balanced sleep');
+  await step('pending');
+  check(current.trial.idle&&!current.trial.wake,'one side awake');
+  await step('active');
+  check(report(current).verification.verified&&$('trialState').textContent.includes('15 ms'),'both balanced wake');
+  await step('sleep');await step('wakeMidRead');
+  check(report(current).verification.verified,'balanced transition between HID replies');
+  const truncated=example(8);truncated.t.links[0].latency=3;
+  check(!confirmed(truncated,true),'must preserve both bytes of 259 skips');
+  const oldIdle=example(8);oldIdle.t.links[1].latency=200;oldIdle.t.links[1].timeout=1500;
+  check(!confirmed(oldIdle,true),'20 ms alone is insufficient');
+  chooseTime(6);await $('save').onclick();chooseTime(5);await $('save').onclick();
+  check(minutes===5&&writes===6&&!badQuery,'balanced timer save and restore');
+  balanced=false;await step('active');
+  check(!session,'policy cannot silently change');
+  config=defaultConfig();fixed=false;
+  await connect('active');
+  check(!badQuery&&session&&confirmed(current.trial.last,false)&&!$('profiles').hidden,'profile firmware');
+  check($('save').disabled&&$('gapText').textContent.includes('750 ms'),'recommended quiet gap');
+  const edit=(id,v)=>{$(id).value=v;$(id).dispatchEvent(new Event('input',{bubbles:true}))};
+  const saveNow=async()=>{await $('save').onclick();await wait(20)};
+  await step('sleep');await step('active');
+  check(report(current).verification.verified,'wake with unchanged timing');
+  await step('wrongSkip');
+  check(!confirmed(current.trial.last,false)&&!current.trial.wake,'one side with wrong skips');
+  await step('active');
+  $('preset1').click();check($('minutes').value==='30'&&!$('save').disabled,'factory default');
+  await saveNow();
+  check(session&&config.mode===1&&writes===7&&$('save').disabled,'save factory');
+  await step('sleep');check(confirmed(current.trial.last,true)&&$('sides').textContent.includes('200 ms'),'stock idle');
+  await step('active');check(report(current).verification.verified,'stock wake');
+  $('preset2').click();check(!$('editTiming').hidden&&$('field1').hidden,'custom fixed');
+  edit('skip0','');check($('save').disabled,'empty custom');
+  edit('skip0','1.5');check($('save').disabled,'fractional skip');
+  edit('skip0',99);edit('sec0',3);check($('save').disabled,'strict timeout equality');
+  edit('ms0',20);edit('skip0',50);edit('sec0',4);chooseTime(9);
+  $('separate').click();edit('ms1',20);edit('skip1',260);edit('sec1',11);
+  check($('save').disabled&&$('gapText').textContent.includes('5.2'),'cap gap');
+  edit('skip1',259);
+  await step('active');
+  check($('minutes').value==='9'&&$('skip1').value==='259'&&!$('save').disabled&&document.documentElement.scrollWidth<=innerWidth,'draft across polls and viewport');
+  await saveNow();
+  check(config.mode===2&&config.timers[2]===9&&config.custom[1][1]===259&&writes===8,'custom save');
+  await step('sleep');check(confirmed(current.trial.last,true),'two-byte skips');
+  await step('active');check(confirmed(current.trial.last,false),'custom wake');
+  $('preset0').click();await saveNow();check(config.mode===0&&config.timers[0]===5,'recommended with own timer');
+  $('connect').click();await connect('active');$('preset2').click();
+  check($('skip1').value==='259'&&$('minutes').value==='9'&&$('skip0').value==='50','recall custom after reconnect');
+  $('restoreCustom').click();
+  check($('skip0').value==='49'&&$('minutes').value==='5'&&!$('separate').checked,'reset draft');
+  $('discard').click();check($('save').disabled&&config.mode===0&&writes===9,'discard without writing');
+  $('preset2').click();config.timers[1]=22;await step('active');
+  check($('save').disabled&&$('gapText').textContent.includes('elsewhere'),'stale draft');
+  $('discard').click();$('preset1').click();response='failed';await saveNow();
+  check(!session&&writes===10&&config.mode===0,'profile write failed');
+  await connect('active');$('preset1').click();response='changed';await saveNow();
+  check(!session&&writes===11&&!badQuery&&$('message').textContent.includes('unconfirmed'),'readback mismatch stops without retry');
+  await connect('corrupt');check(!session,'corrupt record rejected');
+  const uf2=new Uint8Array(512),dv=new DataView(uf2.buffer);
+  [0x0a324655,0x9e5d5157,0x2000,0x1000,256,0,1,0xada52840,0x20040000,0x1009].forEach((word,i)=>dv.setUint32(i*4,word,true));
+  dv.setUint32(508,0x0ab16f30,true);
+  const choose=(id,file)=>{const dt=new DataTransfer();dt.items.add(file);$(id).files=dt.files;$(id).dispatchEvent(new Event('change'))};
+  uf2.set(new TextEncoder().encode('CNX-LTK-NRF-V01!'),64);
+  uf2.set([67,51,88,0],80);crypto.getRandomValues(uf2.subarray(84,116));
+  const file=filenames.left,sha256=await hexDigest(uf2);
+  const manifest=new File([JSON.stringify({format:'cornix-release-v1',images:[{role:'left',size:512,sha256,file}]})],'release.json');choose('manifest',manifest);
+  choose('images',new File([uf2],file));await $('verify').onclick();
+  check($('fileResult').textContent.includes('structure match'),'browser preflight '+$('fileResult').textContent);
+  check(!$('images').files.length&&!$('manifest').files.length,'release file handles');
+  uf2[120]=1;choose('manifest',manifest);choose('images',new File([uf2],file));await $('verify').onclick();
+  check($('fileResult').textContent.includes('mismatch'),'browser hash failure');
+  $('clear').click();check(!$('images').files.length&&!$('manifest').files.length&&!$('fileResult').textContent,'clear files');
+  check(document.documentElement.scrollWidth<=innerWidth,'overflow');
+  clearInterval(heartbeat);document.body.dataset.result='PASS '+passed;
+})().catch(e=>document.body.dataset.result='FAIL '+e.message);
+</script>"""
+hosted = "--pages" in sys.argv
+if hosted:
+    PAGE = (HERE.parent/"docs/index.html").read_text()
+    # Keep the production script and its exact CSP hash. Trust only the two
+    # additional test scripts in this in-memory fixture on loopback.
+    TEST = TEST[:TEST.index("  const uf2=new Uint8Array")] + TEST[TEST.index("  check(document.documentElement.scrollWidth"):]
+    for snippet in (SETUP, TEST):
+        js = snippet.removeprefix("<script>").removesuffix("</script>")
+        h = base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()
+        PAGE = PAGE.replace("script-src ",f"script-src 'sha256-{h}' ")
+    assert 'type="file"' not in PAGE
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type","text/html")
+            self.end_headers()
+            self.wfile.write(html.encode())
+        def log_message(self,*args):
+            pass
+    server = ThreadingHTTPServer(("127.0.0.1",0),Handler)
+    Thread(target=server.serve_forever,daemon=True).start()
+html = PAGE.replace("<script>", SETUP + "<script>", 1).replace("</body>", TEST + "</body>")
+for width, height in [(390, 844), (1180, 1024)]:
+    with tempfile.TemporaryDirectory() as tmp:
+        page = Path(tmp, "sim.html")
+        page.write_text(html)
+        url = f"http://127.0.0.1:{server.server_port}/cornix-lilygo/" if hosted else page.as_uri()
+        run = subprocess.run([CHROME, "--headless", "--disable-background-networking", "--disable-sync",
+            "--disable-extensions", "--no-first-run", "--no-default-browser-check", "--disable-component-update",
+            "--disable-gpu", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", f"--user-data-dir={tmp}/profile",
+            f"--window-size={width},{height}", "--virtual-time-budget=60000", "--dump-dom", url],
+            capture_output=True, text=True, timeout=40)
+        result = re.search(r'<body data-result="([^"]+)"', run.stdout)
+        if run.returncode or not result:
+            raise RuntimeError(f"Headless test incomplete ({run.returncode}) {run.stderr[-1200:]}")
+        print("Pages" if hosted else "Offline", width, result[1])
+        if not result[1].startswith("PASS "):
+            raise SystemExit(1)

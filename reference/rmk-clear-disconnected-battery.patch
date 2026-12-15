@@ -1,0 +1,16 @@
+--- a/rmk/src/state.rs
++++ b/rmk/src/state.rs
+@@ -260,7 +260,12 @@
+ /// Latch peripheral `id`'s connected state and broadcast the change.
+ #[cfg(feature = "split")]
+ pub(crate) fn set_peripheral_connected(id: usize, connected: bool) {
+-    if update_peripheral_slot(id, |s| s.connected = connected) {
++    if update_peripheral_slot(id, |s| {
++        s.connected = connected;
++        if !connected {
++            s.battery = BatteryStatus::Unavailable;
++        }
++    }) {
+         publish_event(PeripheralConnectedEvent { id, connected });
+     }
+ }

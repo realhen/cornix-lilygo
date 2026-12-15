@@ -1,0 +1,292 @@
+--- a/rmk/src/split/ble/central.rs
++++ b/rmk/src/split/ble/central.rs
+@@ -20,7 +20,9 @@
+ use crate::ble_stack::scan::{SPLIT_CENTRAL_SCAN_WINDOW, connect, scan_config, start_scan};
+ #[cfg(not(feature = "split_usb_receiver"))]
+ use crate::ble_stack::update_ble_phy;
+-use crate::ble_stack::{CentralCmds, update_conn_params, wait_for_stack_started};
++#[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating"))))]
++use crate::ble_stack::update_conn_params;
++use crate::ble_stack::{CentralCmds, wait_for_stack_started};
+ use crate::event::{EventSubscriber, SleepStateEvent, SubscribableEvent};
+ use crate::sleep::report_activity;
+ use crate::split::driver::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
+@@ -324,6 +326,7 @@
+                     bench::LINKS.fetch_and(!(1 << id), BENCH_ORDER);
+                     bench::READY.fetch_and(!(1 << id), BENCH_ORDER);
+                     bench::IDLE.fetch_and(!(1 << id), BENCH_ORDER);
++                    bench::record_timing(id, crate::cornix_commissioning::timing::Tracker::EMPTY);
+                 }
+                 set_peripheral_connected(id, false);
+                 // Dropping the last handle files a disconnect request that the stack
+@@ -524,24 +527,108 @@
+     #[cfg(not(feature = "split_usb_receiver"))]
+     update_conn_params(stack, conn, &default_split_conn_params()).await;
+ 
++    #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating")))]
++    let done = TimingSignal::new();
+     let (Either3::First(e) | Either3::Second(e) | Either3::Third(e)) = select3(
+-        ble_central_task(&client, conn),
++        ble_central_task(&client, conn, #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating")))] &done),
+         discover_and_run_manager(id, &client, matrix_config),
++        #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating")))]
++        track_timing(stack, conn, id, &done),
++        #[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating"))))]
+         update_conn_params_on_sleep_change(stack, conn, id),
+     )
+     .await;
+     e
+ }
+ 
++#[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating")))]
++type TimingSignal = Signal<NoopRawMutex, u8>;
++
++/// The connection event reader is shared with disconnect handling. Trouble
++/// updates conn.params() before it queues the event, even if the queue is full.
++#[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating")))]
++async fn track_timing<C: Controller + ControllerCmdSync<LeReadLocalSupportedFeatures>, P: PacketPool>(
++    stack: &Stack<'_, C, P>,
++    conn: &Connection<'_, P>,
++    id: usize,
++    done: &TimingSignal,
++) -> Result<(), BleHostError<C::Error>> {
++    use crate::cornix_commissioning::timing::{Phase, Timing, Tracker};
++    fn units(interval: Duration, latency: u16, timeout: Duration) -> Timing {
++        Timing {
++            interval: (interval.as_micros() / 1250) as u16,
++            latency,
++            timeout: (timeout.as_millis() / 10) as u16,
++        }
++    }
++
++    let mut events = SleepStateEvent::subscriber();
++    if !crate::state::current_sleep_state() {
++        report_activity();
++    }
++    let mut t = Tracker::EMPTY;
++    loop {
++        let sleeping = crate::state::current_sleep_state();
++        let requested = if sleeping { sleep_split_conn_params() } else { default_split_conn_params() };
++        let target = units(requested.min_connection_interval, requested.max_latency, requested.supervision_timeout);
++        let actual = conn.params();
++        let actual = units(actual.conn_interval, actual.peripheral_latency, actual.supervision_timeout);
++        let phase = t.observe(actual, target);
++        bench::record_timing(id, t);
++        if phase != Phase::Retry {
++            // No radio traffic from this wait. Periodically recheck the local
++            // cache in case a controller event or sleep notification was lost.
++            if let Either3::Second(code) = select3(events.next_event(), done.wait(), Timer::after_secs(2)).await {
++                t.result(code);
++            }
++            continue;
++        }
++        if t.attempts != 0 {
++            match select3(events.next_event(), done.wait(), Timer::after_millis(t.retry_ms(id))).await {
++                Either3::First(_) => continue,
++                Either3::Second(code) => {
++                    t.result(code);
++                    continue;
++                }
++                Either3::Third(_) => {}
++            }
++            if sleeping != crate::state::current_sleep_state() || conn.params().conn_interval !=
++                Duration::from_micros(u64::from(actual.interval) * 1250) {
++                continue;
++            }
++        }
++        // Keep at most one submitted procedure per link while awaiting the
++        // controller. The key and USB tasks run independently during this wait.
++        t.begin();
++        bench::record_timing(id, t);
++        let result = match conn.update_connection_params(stack, &requested).await {
++            Ok(()) => with_timeout(Duration::from_secs(6), done.wait()).await.unwrap_or(0xfd),
++            Err(BleHostError::BleHost(Error::Hci(e))) => e.into(),
++            Err(BleHostError::BleHost(Error::Disconnected)) => return Ok(()),
++            Err(BleHostError::BleHost(_)) => 0xfe,
++            Err(BleHostError::Controller(_)) => 0xff,
++        };
++        t.result(result);
++    }
++}
++
+ async fn ble_central_task<'a, C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool>(
+     client: &GattClient<'a, C, P, 10>,
+     conn: &Connection<'a, P>,
++    #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating")))] done: &TimingSignal,
+ ) -> Result<(), BleHostError<C::Error>> {
+     // Watch for the disconnect; draining the other events keeps the small
+     // per-connection queue from sitting full and dropping it.
+     let conn_events = async {
+         loop {
+-            if let ConnectionEvent::Disconnected { reason } = conn.next().await {
++            let event = conn.next().await;
++            #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating")))]
++            match &event {
++                ConnectionEvent::ConnectionParamsUpdated { .. } => done.signal(0),
++                ConnectionEvent::ConnectionParamsUpdateFailed { status } => done.signal(status.into_inner()),
++                _ => {}
++            }
++            if let ConnectionEvent::Disconnected { reason } = event {
+                 #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+                 bench::LAST_REASON.store(reason.into_inner(), BENCH_ORDER);
+                 info!("Connection lost: {:?}", reason);
+@@ -711,6 +798,7 @@
+ 
+ /// Keep one peripheral link's connection parameters in sync with the keyboard's
+ /// sleep state. Runs for as long as the link is up.
++#[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating"))))]
+ async fn update_conn_params_on_sleep_change<
+     'b,
+     's: 'b,
+--- a/rmk/src/host/via/mod.rs
++++ b/rmk/src/host/via/mod.rs
+@@ -62,6 +62,11 @@
+                 BigEndian::write_u16(&mut report.input_data[1..3], VIA_PROTOCOL_VERSION);
+             }
+             ViaCommand::GetKeyboardValue => {
++                #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                if report.output_data[1..6] == *b"\xf0CNT?" {
++                    crate::cornix_commissioning::status::timing_snapshot(&mut report.input_data);
++                    return;
++                }
+                 #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+                 if report.output_data[1..6] == *b"\xf0CNX?" {
+                     crate::cornix_commissioning::status::snapshot(&mut report.input_data);
+--- a/rmk/src/cornix_commissioning.rs
++++ b/rmk/src/cornix_commissioning.rs
+@@ -37,10 +37,43 @@
+ #[cfg(feature = "split_usb_receiver")]
+ pub use window::*;
+ 
++#[cfg(feature = "split_usb_receiver")]
++#[path = "cornix_timing.rs"]
++pub(crate) mod timing;
++
+ // Bench status only. No matrix state, key data, macro bytes or writable controls.
+ #[cfg(feature = "split_usb_receiver")]
+ pub mod status {
+     use core::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
++    use super::timing::Tracker;
++    use core::cell::Cell;
++    use embassy_sync::blocking_mutex::Mutex;
++
++    static LINKS_TIMING: Mutex<crate::RawMutex, Cell<[Tracker; 2]>> = Mutex::new(Cell::new([Tracker::EMPTY; 2]));
++
++    pub(crate) fn record_timing(id: usize, t: Tracker) {
++        LINKS_TIMING.lock(|cell| {
++            let mut links = cell.get();
++            links[id] = t;
++            cell.set(links);
++            // Keep the CNX1 bit set until the controller actually returns to active.
++            if matches!((t.actual.interval, t.actual.latency), (16, 200) | (160, 20)) {
++                IDLE.fetch_or(1 << id, Relaxed);
++            } else {
++                IDLE.fetch_and(!(1 << id), Relaxed);
++            }
++        });
++    }
++
++    pub(crate) fn timing_snapshot(out: &mut [u8]) {
++        out[2..6].copy_from_slice(b"CNT1");
++        out[6] = crate::state::current_sleep_state() as u8;
++        out[7] = READY.load(Relaxed);
++        let links = LINKS_TIMING.lock(|cell| cell.get());
++        links[0].encode(&mut out[8..20]);
++        links[1].encode(&mut out[20..32]);
++    }
++
+     pub static POLLS: AtomicU32 = AtomicU32::new(0);
+     pub static SCANS: AtomicU32 = AtomicU32::new(0);
+     pub static ENROLLED: AtomicU8 = AtomicU8::new(0);
+--- /dev/null
++++ b/rmk/src/cornix_timing.rs
+@@ -0,0 +1,89 @@
++//! Connection parameters in HCI units. A command status is never a completion.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct Timing {
++    pub interval: u16, // 1.25 ms
++    pub latency: u16,  // skipped events allowed
++    pub timeout: u16,  // 10 ms
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++#[repr(u8)]
++pub enum Phase {
++    Offline,
++    Confirmed,
++    Pending,
++    Retry,
++    Exhausted,
++}
++
++#[derive(Clone, Copy)]
++pub struct Tracker {
++    pub actual: Timing,
++    pub target: Timing,
++    pub phase: Phase,
++    pub attempts: u8,
++    pub completions: u8,
++    pub failures: u8,
++    pub last_error: u8,
++    pub submissions: u8,
++}
++
++impl Tracker {
++    pub const EMPTY: Self = Self {
++        actual: Timing { interval: 0, latency: 0, timeout: 0 },
++        target: Timing { interval: 0, latency: 0, timeout: 0 },
++        phase: Phase::Offline,
++        attempts: 0,
++        completions: 0,
++        failures: 0,
++        last_error: 0,
++        submissions: 0,
++    };
++
++    /// Only a controller observation can confirm a transition. Re-evaluate the
++    /// latest desired state even if an earlier request completed after wake.
++    pub fn observe(&mut self, actual: Timing, target: Timing) -> Phase {
++        if self.target != target || self.phase == Phase::Confirmed {
++            self.attempts = 0;
++        }
++        self.target = target;
++        self.actual = actual;
++        self.phase = if actual == target && actual.interval != 0 {
++            Phase::Confirmed
++        } else if self.attempts >= 8 {
++            Phase::Exhausted
++        } else {
++            Phase::Retry
++        };
++        self.phase
++    }
++
++    pub fn begin(&mut self) {
++        self.attempts += 1;
++        self.submissions = self.submissions.wrapping_add(1);
++        self.phase = Phase::Pending;
++    }
++
++    pub fn result(&mut self, code: u8) {
++        if code == 0 {
++            self.completions = self.completions.wrapping_add(1);
++        } else {
++            self.failures = self.failures.wrapping_add(1);
++            self.last_error = code;
++        }
++    }
++
++    pub fn retry_ms(&self, id: usize) -> u64 {
++        // Stagger the two links on a shared controller after a collision.
++        (125 << self.attempts.saturating_sub(1).min(5)) + 43 * id as u64
++    }
++
++    pub fn encode(&self, out: &mut [u8]) {
++        out[0..2].copy_from_slice(&self.actual.interval.to_le_bytes());
++        out[2..4].copy_from_slice(&self.actual.latency.to_le_bytes());
++        out[4..6].copy_from_slice(&self.actual.timeout.to_le_bytes());
++        out[6..12].copy_from_slice(&[
++            self.phase as u8, self.attempts, self.submissions, self.completions, self.failures, self.last_error,
++        ]);
++    }
++}

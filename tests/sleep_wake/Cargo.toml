@@ -1,0 +1,20 @@
+[package]
+name = "cornix-sleep-wake"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "sleep-wake"
+path = "simulation.rs"
+
+[features]
+default = ["cornix_provisioned", "split_usb_receiver"]
+cornix_provisioned = []
+split_usb_receiver = []
+
+[dependencies]
+critical-section = { version = "1", features = ["std"] }
+embassy-time = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1", features = ["mock-driver", "generic-queue-8"] }
+embassy-sync = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1", features = ["std"] }
+embassy-futures = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }

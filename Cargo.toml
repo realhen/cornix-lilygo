@@ -1,0 +1,6 @@
+[package]
+name = "cornix-receiver-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Hardware-independent status and screen layout for the Cornix dual-half receiver"

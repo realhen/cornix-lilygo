@@ -1,0 +1,46 @@
+# Cornix LP × LilyGO
+
+Use either half of a Cornix LP independently, or both together, through a LilyGO T-Dongle S3. Each half connects directly to the USB receiver over its own encrypted Bluetooth link. The receiver owns the layout, combines modifiers across halves and presents one USB keyboard to the computer.
+
+**[Open the web configurator](https://realhen.github.io/cornix-lilygo/)** · [Build and install](BUILD.md) · [Vial.rocks](https://vial.rocks/)
+
+![Receiver display with both halves connected and with one offline](design/cornix-lilygo-screen-unified.png)
+
+## Getting started
+
+**Already running this project's receiver firmware?** Open the [configurator](https://realhen.github.io/cornix-lilygo/) in desktop Chrome or Edge. Close Vial.rocks, select **Connect via USB**, then choose **Cornix Receiver**. Wait for **Live · USB**. Choose a profile, select **Save to receiver** and wait for storage readback and confirmation from both radios. Disconnect before opening Vial.rocks to remap keys, layers, encoders or macros. The dashboard can stay closed during normal use.
+
+**Trying it out?** The page starts in a simulated preview. No keyboard is required to explore the controls. The USB chooser is only opened by a click. Earlier firmware may support monitoring or the timer alone.
+
+**Starting from a stock keyboard?** This is experimental, independent firmware for the **standard LilyGO T-Dongle S3 with a 160×80 display and 16 MiB flash** and two **Cornix LP nRF52840** halves with compatible UF2 bootloaders. It replaces the original direct Bluetooth mode. The receiver cannot collect split events from stock halves. Read [the hardware checks, backup steps and build guide](BUILD.md) before flashing. You need your own private set of three matching applications. There is no universal firmware download.
+
+## Bluetooth profiles
+
+| Profile | Active interval / skips / timeout | Sleep interval / skips / timeout | Default timer |
+|---|---|---|---|
+| **Recommended** | 15 ms / 49 / 3 s | Same as active | 5 min |
+| **Factory-style** | 15 ms / 30 / 10 s | 200 ms / 25 / 11 s | 30 min |
+| **Custom** | Starts at Recommended | Optional separate timing | 5 min |
+
+A skip lets a quiet half miss a scheduled check-in. With Recommended, each half has an opportunity every 15 ms and can leave up to 750 ms between quiet check-ins. A pending key can use an earlier opportunity. The five-minute timer changes the screen footer to **SLEEP** and suppresses normal LED alerts. Bluetooth keeps the same schedule, avoiding a speed change on wake.
+
+Factory-style adapts the Cornix LP v1.12 split policy. Its 200 ms sleep interval can delay a first key. The stock split uses 7.5 ms awake, but the ESP32-S3 controller rejected updates back to that interval with two links connected. This preset uses the first stock host request of 15 ms instead. Both halves still use the dongle.
+
+Custom allows 15–30 ms awake, 15–200 ms asleep, 0–499 skips and 2–12 whole seconds of supervision timeout. Both the UI and receiver enforce the limits, including a 5.2 s maximum planned gap and a timeout strictly greater than twice the gap. Each profile remembers its own 1–60 minute timer. Saved custom timing survives switching presets. A longer timeout can delay releasing a held key after a lost connection.
+
+## Privacy and scope
+
+- The configurator uses WebHID to read status, battery, timing and aggregate input counts. It writes only timing and sleep settings after a save. It does not flash firmware, enroll halves, request key identities or send device data to a server. GitHub Pages serves the static site.
+- WebHID permission is associated with the **realhen.github.io** origin. Disconnect when finished and revoke the permission in browser settings if desired. For local use, download the repository and open [web/Cornix-monitor.html](web/Cornix-monitor.html) on disk. Only the offline version includes the private release checker.
+- Keep generated firmware, pairing data, layouts and flash backups private. Each side has separate pre-provisioned material. This design depends on a trusted build and USB host. It cannot protect keys copied from readable firmware. [Security and recovery notes](BUILD.md#security-and-recovery)
+
+## What has been tested
+
+On the prototype, the earlier encrypted build passed independent typing on battery, cross-half Shift, cold reconnect, both battery readings, Vial layout persistence and first-key input from sleep. The new profile build passed offline dual-link simulation, browser tests with simulated WebHID, startup checks and firmware builds. It still needs physical profile changes, cold-boot readback, wake timing and battery measurements. No battery-life or end-to-end latency figure has been measured.
+
+## Source map
+
+- [Receiver](firmware/receiver) and [keyboard halves](firmware/peripherals) contain the board configurations, hardware drivers and entry points.
+- [Pinned patches](reference) implement split links, enrollment, security, USB recovery, timing, sleep and settings. [Build preparation](scripts/prepare.py) applies them to a verified RMK archive.
+- [Host tests](tests) exercise the display, held keys, USB recovery, timing and storage. [Dashboard tests](web/browser_test.py) simulate both sides and WebHID.
+- [Third-party notices](NOTICE.md) credit the Cornix Prospector project, RMK, LilyGO, Embassy, Trouble and the Xtensa runtime. This community project is unaffiliated with the hardware manufacturers.

@@ -1,0 +1,1007 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>Cornix LP · Receiver dashboard</title>
+<style>
+:root{color-scheme:dark;--bg:#10171b;--paper:#182328;--edge:#334249;--muted:#abbaC0;--ink:#eff5f3;--mint:#86e4c9;--gold:#ffcb7a;--red:#ff9b8c;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:28px 28px 52px}
+h1,h2,h3,p,dd,dl{margin:0}
+h1{font-size:clamp(30px,4.7vw,44px);line-height:1.15;letter-spacing:-.048em}
+h2{font-size:21px;letter-spacing:-.025em;line-height:1.3}
+h3{font-size:17px}
+p,.muted,dt{color:var(--muted)}
+p{margin-top:5px}
+strong{color:var(--ink)}
+small,.small,footer{font-size:13px;color:var(--muted)}
+.mono,dd{font:500 14px/1.5 var(--mono);font-variant-numeric:tabular-nums}
+.caps,header,.totals dt{font:600 12px/1.5 var(--mono);letter-spacing:.07em;text-transform:uppercase}
+.row,header,.actions,.tags{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+header{padding-bottom:17px;border-bottom:1px solid var(--edge)}
+header b{display:flex;align-items:center;gap:11px;color:var(--mint);font-size:14px}
+svg{width:44px;height:22px;fill:currentColor}
+.good{color:var(--mint)}
+.warn{color:var(--gold)}
+.bad{color:var(--red)}
+.hero{padding:23px 0 17px;gap:17px}
+.actions{justify-content:flex-start}
+button,select,input::file-selector-button{font:600 14px/1.4 system-ui;border-radius:8px;border:1px solid #4d626c;color:var(--ink);background:#202f36;padding:10px 14px;cursor:pointer;max-width:100%}
+button.primary{background:var(--mint);color:#102622;border-color:transparent}
+button:hover,select:hover,input::file-selector-button:hover{filter:brightness(1.1)}
+button:disabled,select:disabled{opacity:.52;cursor:default}
+:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+#message:not(:empty){margin-bottom:13px}
+#toolbar{margin:5px 0 14px}
+#sampleLabel{display:flex;align-items:center;flex-wrap:wrap;gap:10px;max-width:100%}
+#toolbar select{font-weight:500;padding:8px 12px}
+section{background:var(--paper);border:1px solid var(--edge);border-radius:14px;overflow:hidden}
+.pad,.half{padding:18px 21px}
+#summary{background:#202e34;border-bottom:1px solid var(--edge)}
+#summary p{font-size:14px}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.half+.half{border-left:1px solid var(--edge)}
+.half h2{font-size:23px}
+.tags{margin:12px 0 17px;justify-content:flex-start;gap:8px 19px;font-size:13px;color:var(--muted)}
+.tags span:before{content:"○ ";color:var(--muted)}
+.tags .yes:before{content:"● ";color:var(--mint)}
+.tags .yes{color:var(--ink)}
+.measure{border-block:1px solid var(--edge);padding:14px 0;margin:9px 0}
+.measure b{font:500 27px/1.2 var(--mono);letter-spacing:-.04em}
+.measure p{font-size:13px}
+.list>div{display:flex;justify-content:space-between;gap:7px;align-items:baseline;padding-top:6px;font-size:14px}
+dd{text-align:right;overflow-wrap:anywhere}
+.totals{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;background:#141e22;border-block:1px solid var(--edge)}
+.totals dd{text-align:left;font-size:25px}
+#extra{gap:4px 12px;padding-block:12px}
+#trial{margin-top:15px}
+#trial h2,.subhead{margin-bottom:9px}
+#trial p{font-size:14px}
+#trialState:before{content:"● ";font-size:11px}
+details{border-block-start:1px solid var(--edge);padding-top:13px;margin-top:16px}
+summary{cursor:pointer;font-weight:600}
+details p{font-size:14px;margin-top:9px}
+#release{margin:24px 0 17px}
+#release .pair{gap:14px;margin:15px 0}
+#release label{border:1px dashed #50656e;border-radius:9px;padding:14px}
+input[type=file]{display:block;margin-top:8px;width:100%;font-size:13px}
+input::file-selector-button{font-size:13px;padding:7px 10px;margin-right:8px}
+#fileResult{overflow-wrap:anywhere}
+#fileResult p{color:inherit}
+[hidden]{display:none!important}
+@media(max-width:740px){
+ main{padding:19px 14px 32px}
+ .pair{grid-template-columns:1fr}
+ .half+.half{border:0;border-top:1px solid var(--edge)}
+ .totals{grid-template-columns:repeat(2,1fr)}
+ .pad,.half{padding:15px}
+ .tags{gap:5px 10px}
+ .hero{padding:19px 0 13px}
+ .caps,header,.totals dt{font-size:11px}
+ .list>div,dd{font-size:13px}
+ .actions{gap:7px}
+ button,select{padding:10px 12px}
+}
+#sleepPanel{margin-bottom:14px;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:20px;background:linear-gradient(115deg,#183331,#18262b 67%)}
+#dial{width:90px;height:90px;position:relative;display:grid;place-content:center;text-align:center;background:conic-gradient(var(--mint) var(--fill,0%),#375151 0);border-radius:50%;isolation:isolate}
+#dial:before{content:"";position:absolute;inset:5px;background:#162827;border-radius:50%;z-index:-1}
+#count{font:600 20px/1.3 var(--mono);letter-spacing:-.05em}
+#caption{font-size:10px;color:#bfddd4}
+#sleepPanel p{max-width:460px;font-size:14px}
+#settingNote{margin-top:8px;display:block}
+#save{min-width:142px}
+.battery{font:500 15px var(--mono);color:var(--mint);display:inline-flex;align-items:center;gap:8px;margin-left:12px;letter-spacing:0}
+.battery i{width:29px;height:14px;border:1px solid currentColor;border-radius:3px;position:relative;padding:2px}
+.battery i:before{content:"";display:block;background:currentColor;height:100%;width:var(--level)}
+.battery i:after{content:"";position:absolute;right:-4px;top:3px;width:2px;height:6px;background:currentColor}
+.battery.low{color:var(--gold)}
+#metrics{border-bottom:1px solid var(--edge);padding:10px 21px}
+#metrics summary{font-size:14px}
+#dashboard:not(.expanded) .list{display:none}
+#dashboard.expanded #showDetails:before{content:"−  "}
+#showDetails:before{content:"+  "}
+#showDetails{border:none;padding:5px 0;background:none;color:var(--mint)}
+#metrics{padding-block:6px}
+@media(max-width:850px){
+ #sleepPanel{grid-template-columns:auto 1fr;gap:14px}
+ #controls{grid-column:1/-1}
+ #sleepPanel p{font-size:13px}
+ #dial{width:78px;height:78px}
+ #sleepPanel h2{font-size:18px}
+}
+#profiles{margin-bottom:14px}
+#profiles[hidden],#profiles [hidden]{display:none}
+.modes,.timingFields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:15px 0 10px}
+.modes button{text-align:left;padding:13px 15px;background:#142025;border-color:var(--edge)}
+.modes button[aria-pressed=true]{border-color:var(--mint);background:#193934}
+.modes button[aria-pressed=true] strong{color:var(--mint)}
+.modes button span{display:block;font:400 13px/1.6 system-ui;color:var(--muted);margin-top:2px}
+#profiles p{font-size:14px}
+#editTiming{margin-top:14px;padding:14px 0 5px;border-top:1px solid var(--edge)}
+#profiles label{font-size:14px;color:var(--ink)}
+#profiles input{accent-color:var(--mint)}
+#profiles button#restoreCustom,#discard{background:none;color:var(--mint);font-size:13px;padding:6px 11px}
+#fields fieldset{padding:0;margin:14px 0 8px;border:none;min-width:0}
+#fields legend{color:var(--mint);font:600 12px var(--mono);text-transform:uppercase;letter-spacing:.08em}
+.timingFields{margin:6px 0}
+.timingFields input,.timingFields select{display:block;margin-top:5px;width:100%;min-width:0;font:500 16px var(--mono);color:var(--ink);padding:9px 11px;background:#101b20;border-radius:7px;border:1px solid #48616a}
+#profileBottom{margin-top:10px}
+#profileBottom div{flex:1 1 240px}
+@media(max-width:650px){
+.modes{grid-template-columns:1fr;gap:6px}
+.modes button{padding:9px 11px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:3px 8px}
+#profiles .timingFields{gap:8px}
+#profiles .timingFields label{font-size:12px}
+.timingFields input,.timingFields select{font-size:14px;padding:9px 4px}
+}
+
+</style>
+</head>
+<body><main>
+<header><b><svg viewBox="0 0 44 22" aria-hidden="true"><path d="M0 3h5v5H0zm7-2h5v5H7zm7 1h5v5h-5zM0 10h5v5H0zm7-2h5v5H7zm7 1h5v5h-5zm2 7h5v5h-5zM39 3h5v5h-5zm-7-2h5v5h-5zm-7 1h5v5h-5zm14 8h5v5h-5zm-7-2h5v5h-5zm-7 1h5v5h-5zm-2 7h5v5h-5z"/></svg>Cornix LP</b><span id="mode">Preview</span></header>
+<div class="row hero"><div><h1>Receiver dashboard</h1><p>Tune Bluetooth and sleep, check batteries and verify both wireless links.</p></div>
+<div class="actions"><button class="primary" id="connect">Connect via USB</button><button id="export">Save report</button></div></div>
+<p id="message" role="status" class="warn"></p>
+<div class="row" id="toolbar">
+<label id="sampleLabel"><span class="caps muted">Preview</span><select id="sample" aria-label="Choose a sample"></select></label>
+<span id="versions" class="mono muted"></span><span class="mono muted" id="uptime"></span>
+</div>
+<section id="profiles" class="pad" aria-label="Bluetooth settings" hidden>
+<div class="row"><h2>Bluetooth profile</h2><span class="small" id="profileState"></span></div>
+<div class="modes" role="group" aria-label="Choose a Bluetooth profile">
+<button id="preset0" type="button"><strong>Recommended</strong><span>15 ms all day</span></button>
+<button id="preset1" type="button"><strong>Factory-style</strong><span>15 ms awake · 200 ms asleep</span></button>
+<button id="preset2" type="button"><strong>Custom</strong><span>Choose your own timing</span></button>
+</div>
+<p id="modeHelp"></p>
+<div id="editTiming" hidden>
+<div class="row"><label><input type="checkbox" id="separate"> Use different timing during sleep</label><button id="restoreCustom" type="button">Reset to recommended</button></div>
+<div id="fields"></div>
+<p class="small">Skips let a quiet half miss radio check-ins. Link timeout controls how long a lost connection can take to detect. A key can be sent before the quiet gap ends.</p>
+</div>
+<div class="row" id="profileBottom"><div id="gapText" class="small" role="status"></div><button type="button" id="discard" hidden>Discard changes</button></div>
+</section>
+
+<section id="sleepPanel" class="pad" aria-label="Automatic sleep">
+<div id="dial"><span id="count"></span><span id="caption"></span></div>
+<div><h2 id="saved">Sleep timer</h2><p>Each profile remembers its own timer. Press a key to wake. Saving restarts the countdown while awake.</p></div>
+<div id="controls"><div class="actions"><select id="minutes" aria-label="Minutes of inactivity before sleep"></select><button class="primary" id="save" disabled>Save to receiver</button></div>
+<span id="settingNote" role="status" class="small"></span></div>
+</section>
+<section aria-label="Receiver status" id="dashboard">
+<div id="summary" class="pad"><div class="row"><h2 id="title"></h2><span id="power" class="caps"></span></div><p id="detail"></p></div>
+<div class="pair" id="sides"></div>
+<div class="row" id="metrics"><button id="showDetails" aria-expanded="false" aria-controls="sides">Link details</button><span class="small">Counters for both halves</span></div>
+<dl class="totals pad">
+<div><dt>Input events</dt><dd id="rx"></dd></div><div><dt>USB reports</dt><dd id="tx"></dd></div>
+<div><dt>Disconnects</dt><dd id="drops"></dd></div><div><dt>Decode errors</dt><dd id="errors"></dd></div>
+</dl>
+<div class="row pad small" id="extra"></div>
+</section>
+<section id="trial" class="pad" aria-label="Sleep and wake verification">
+<div class="row"><h2>Sleep → wake</h2><button id="resetTrial">Restart check</button></div>
+<h3 id="trialState" role="status"></h3>
+<p id="trialDetail"></p>
+<details><summary>What counts as a pass?</summary>
+<p>Keep this tab visible and the Mac awake. After the configured idle time, wait for both links to confirm the same idle profile. Type one character in a separate editor and check the first character there. Repeat from the other half after a fresh sleep cycle.</p>
+<p>The check requires both subscriptions throughout, matching sleep flags, and confirmed timing on each side. The recommended profile stays at 15 ms through sleep and wake. Earlier balanced firmware uses 15 ms with up to 30 skips when awake and 20 ms with up to 259 skips during sleep. A quiet half can wait up to 5.2 seconds between check-ins. A key can use an earlier opportunity. The page also recognizes the previous 7.5 ms and 20 ms settings. The monitor checks the complete timing profile on each half. Disconnects, stale data, hidden tabs and receiver restarts reset the check. Polling cannot detect every change between samples.</p>
+<p>A full pass also requires an input count change and a USB keyboard report count change between the final idle and first active samples. These counters cover the sampling window and cannot establish which key arrived first. Intervals describe radio scheduling. This check cannot establish typing latency, first-key delivery, host wake or battery life.</p>
+</details>
+</section>
+<details><summary>Connecting, privacy and counters</summary>
+<p>Open this file in desktop Chrome or Edge. Close Vial.rocks and other monitors first. Select <strong>Connect via USB</strong>, then <strong>Cornix Receiver</strong>. Disconnect before returning to Vial. Only a top-level local file or secure loopback page can request the device.</p>
+<p>The dashboard reads the timer and battery levels (CNS1) when available. Save to receiver writes the selected profile and timer together, then reads them back. A separate check confirms the actual radio settings. Checking status leaves the countdown alone. The monitor asks for status (CNX1), negotiated timing (CNT1) and diagnostics (CNB1) on the receiver’s Vial interface. Older builds may only report CNX1. The idle flags alone cannot prove a timing change. On CNB1, the bond indicator reflects stored enrollment. Encryption and authentication reflect the receiver’s current security stage. With preinstalled bonds, authentication means proof of the shared key, independent of any passkey exchange.</p>
+<p>Counts below the two halves combine both sides and wrap after 255. Setup and timing failures may be historical. USB writes and accepted inputs need not match. A subscribed link alone cannot confirm its scanner works.</p>
+<p>Save report exports a JSON snapshot of aggregate counters, link state, timing and the sleep check. It excludes key identities, raw packets, hardware identifiers and firmware files. The page has no analytics, network requests or persistent storage.</p>
+</details>
+<section id="release" class="pad">
+<div class="row subhead"><h2>Check a firmware release</h2><span class="caps muted">Offline · Files only</span></div>
+<p>Choose the <strong>release.json</strong> manifest from a trusted personalized Cornix set and all images listed in it. Keep these files private. Never select a separate bond file. The checker verifies SHA-256, sizes, app boundaries and image structure in this tab.</p>
+<div class="pair">
+<label>1 · Release manifest<input id="manifest" type="file" accept=".json,application/json"></label>
+<label>2 · Receiver app or half images<input id="images" type="file" multiple accept=".bin,.uf2"></label>
+</div>
+<div class="actions"><button id="verify">Check files</button><button id="clear">Clear files</button></div>
+<div role="status" id="fileResult"></div>
+<p class="small">Use the LilyGO app only. Merged flash dumps, bootloaders and partition tables are rejected. Blank templates are rejected. Provisioning records are checked locally against the declared side and any included receiver. Checksums cannot authenticate the publisher or prove hardware compatibility. This receiver has no supported browser update transport. Nothing is installed.</p>
+</section>
+<footer>Local only · Only Bluetooth timing and the sleep timer can be changed here. No pairing, layout changes or key capture.</footer>
+</main><script>
+'use strict';
+const $=id=>document.getElementById(id);
+const labels=['Neither half','Left','Right','Both halves'];
+const phases=['Offline','Confirmed','Pending','Retrying','Exhausted'];
+const stages=['Offline','Radio linked','Securing','Discovery','Subscribed','Ready','Retrying'];
+const failures=['None','Security','Discovery','Subscription','Setup timeout','Initial sync','Link loss','Storage'];
+const filter={vendorId:0x4c4b,productId:0x4643,usagePage:0xff60,usage:0x61};
+const localPage=window.top===window && window.isSecureContext &&
+  (location.protocol==='file:'||['localhost','127.0.0.1','[::1]'].includes(location.hostname));
+function requireValue(ok,message){if(!ok)throw Error(message)}
+function set(id,value,style){const node=$(id);node.textContent=value;if(style!==undefined)node.className=style}
+function hex(n){return '0x'+n.toString(16).padStart(2,'0')}
+function duration(ms){return Math.floor(ms/60000)+'m '+Math.floor(ms/1000%60)+'s'}
+const titles=['Recommended','Factory-style','Custom'];
+function defaultConfig(){
+  return {mode:0,timers:[5,30,5],custom:[[15,49,3],[15,49,3]]};
+}
+function pair(c){
+  return [[[15,49,3],[15,49,3]],[[15,30,10],[200,25,11]],c.custom][c.mode];
+}
+function matches(row,[ms,n,sec]){
+  return row.interval*1.25===ms&&row.latency===n&&row.timeout===sec*100;
+}
+function crc16(buf){
+  let x=65535;
+  for(const v of buf){
+    x^=v<<8;
+    for(let j=0;j<8;j++)x=((x<<1)^((x&32768)?0x1021:0))&65535;
+  }
+  return x;
+}
+function validateConfig(c){
+  requireValue([0,1,2].includes(c.mode)&&c.timers.length===3&&c.timers.every(v=>Number.isInteger(v)&&v>=1&&v<=60),'Choose 1 to 60 minutes.');
+  requireValue(c.custom.length===2,'Missing Bluetooth timing.');
+  c.custom.forEach(([ms,n,sec],i)=>{
+    const label=i?'Sleep':'Active', max=i?200:30;
+    requireValue(ms>=15&&ms<=max&&ms%5===0,label+' interval must be 15–'+max+' ms in 5 ms steps.');
+    requireValue(Number.isInteger(n)&&n>=0&&n<=499,label+' skips must be a whole number from 0 to 499.');
+    requireValue(Number.isInteger(sec)&&sec>=2&&sec<=12,label+' timeout must be 2–12 whole seconds.');
+    const gap=ms*(n+1);
+    requireValue(gap<=5200,label+' gap exceeds 5.2 s. Reduce skips to '+(Math.floor(5200/ms)-1)+' or fewer.');
+    requireValue(gap*2<sec*1000,label+' timeout must exceed twice the quiet gap. Choose at least '+(Math.floor(gap/500)+1)+' s or reduce skips.');
+  });
+}
+function packConfig(c){
+  validateConfig(c);
+  const data=[83,2,c.mode,...c.timers];
+  for(const [ms,n,sec] of c.custom)data.push(ms,n&255,n>>8,sec);
+  const crc=crc16(data);
+  return [...data,crc&255,crc>>8];
+}
+function unpackConfig(data){
+  const c={mode:data[2],timers:data.slice(3,6),custom:[6,10].map(i=>[data[i],data[i+1]+256*data[i+2],data[i+3]])};
+  requireValue(packConfig(c).join()===data.join(),'Bluetooth settings checksum failed.');
+  return c;
+}
+function profilePacket(c,old){
+  const packet=new Uint8Array(32);
+  packet.set([3,240,67,78,83,33,76,73,78,75,...packConfig(c),...packConfig(old).slice(-2)]);
+  return packet;
+}
+function sameConfig(a,b){return JSON.stringify(a)===JSON.stringify(b)}
+function modeMask(t,c){
+  const [a,z]=pair(c);
+  return sameConfig(a,z)?0:t?.links.reduce((mask,r,i)=>mask|(matches(r,z)?1<<i:0),0);
+}
+
+function request(kind){
+  requireValue(['X','T','B','S'].includes(kind),'Unsupported read.');
+  const packet=new Uint8Array(32);
+  packet.set([2,240,67,78,kind.charCodeAt(0),63]);
+  return packet;
+}
+function decode(kind,v,expect=request(kind)){
+  const u=i=>v.getUint8(i),h=i=>v.getUint16(i,true),d=i=>v.getUint32(i,true);
+  requireValue(v.byteLength===32,'Unexpected reply length.');
+  // Older RMK handlers echo unknown read subcommands unchanged.
+  if(expect[0]===2&&kind!=='X'&&expect.every((b,i)=>u(i)===b))return null;
+  requireValue(expect.subarray(0,5).every((b,i)=>u(i)===b)&&u(5)===49,'Wrong or stale CN'+kind+'1 reply.');
+  if(kind==='S'){
+    requireValue(u(7)===0,['','Invalid timer command.','Storage check failed.','Timer is starting.','Another dashboard changed the settings.'][u(7)]||'Unknown timer response.');
+    const batteries=[u(11),u(12)];
+    requireValue(u(6)>=1&&u(6)<=60&&h(8)<=60*u(6)&&u(10)<=1&&(!u(10)||!h(8))&&
+      batteries.every(n=>n<=100||n===255)&&[1,2,3].includes(u(13)),'Invalid timer response.');
+    const config=u(13)===3?unpackConfig(Array.from({length:16},(_,j)=>u(14+j))):undefined;
+    requireValue(!config||(u(6)===config.timers[config.mode]&&!h(30)),'Inconsistent Bluetooth profile.');
+    return {minutes:u(6),remaining:h(8),sleep:u(10),batteries,policy:u(13),config};
+  }
+  if(kind==='X'){
+    const x={scans:d(10),window:u(15),saved:u(16),link:u(17),sub:u(18),sleep:u(19),idle:u(20),
+      ms:d(21),rx:u(25),tx:u(26),drops:u(27),reason:u(28),errors:u(29)};
+    requireValue(Math.max(x.link,x.saved,x.sub,x.idle)<=3&&x.sleep<=1&&x.window<=30&&u(14)<=1,'Invalid CNX1 status.');
+    return x;
+  }
+  if(kind==='T'){
+    requireValue(u(6)<=1&&u(7)<=3,'Invalid timing state.');
+    const links=[8,20].map(i=>{
+      const row={interval:h(i),latency:h(i+2),timeout:h(i+4),phase:u(i+6),attempts:u(i+7),
+        requests:u(i+8),completions:u(i+9),errors:u(i+10),code:u(i+11)};
+      const {interval:a,latency:l,timeout:t,phase:p}=row;
+      requireValue(p<phases.length&&row.attempts<=8&&
+        (p===0?a===0&&l===0&&t===0:a>=6&&a<=3200&&l<=499&&t>=10&&t<=3200&&t*4>a*(l+1)),
+        'Invalid negotiated timing.');
+      return row;
+    });
+    return {sleep:u(6),sub:u(7),links};
+  }
+  requireValue(Math.max(u(6),u(7),u(8),u(9))<=3,'Invalid diagnostic masks.');
+  const links=[12,22].map(i=>{
+    requireValue(u(i)<stages.length&&u(i+1)<failures.length,'Unknown diagnostic stage or failure.');
+    return {stage:u(i),failure:u(i+1),inputs:d(i+2),ageMs:d(i+6)===0xffffffff?null:d(i+6)};
+  });
+  requireValue(!(u(8)&~u(6))&&!(u(9)&~(u(8)&u(7)))&&links.every((r,i)=>
+    (r.stage===5)===Boolean(u(9)&(1<<i))&&[3,4,5].includes(r.stage)===Boolean(u(8)&(1<<i))),
+    'Inconsistent security or readiness flags.');
+  return {encrypted:u(6),bonded:u(7),authenticated:u(8),ready:u(9),usbErrors:u(10),recoveries:u(11),links};
+}
+function profile(row){
+  if(row.phase!==1)return '';
+  if(row.interval===12&&row.latency===30&&row.timeout===600)return 'balancedActive';
+  if(row.interval===16&&row.latency===259&&row.timeout===1100)return 'balancedSleep';
+  if(row.interval===6&&row.latency===99&&row.timeout===600)return 'fixed';
+  if(row.interval===6&&row.latency===30&&row.timeout===600)return 'active';
+  if(row.timeout===1500&&row.interval===16&&row.latency===200)return 'idle';
+  return '';
+}
+function consistent({x,t,b,settings}){
+  const slowMask=t?.links.reduce((mask,r,i)=>mask|((r.interval===16&&r.latency===259)?1<<i:0),0);
+  return (!settings||(settings.sleep===x.sleep&&x.idle===(settings.config?modeMask(t,settings.config):settings.policy===2?slowMask:0)))&&!(x.sub&~x.link)&&(!t||(t.sleep===x.sleep&&t.sub===x.sub))&&
+    (!b||(b.bonded===x.saved&&!(b.ready&~x.sub)&&!(b.encrypted&~x.link)&&!(b.authenticated&~b.encrypted)&&
+      b.links.every((r,i)=>(r.stage===5)===Boolean(b.ready&(1<<i)))));
+}
+function both(s){
+  return consistent(s)&&s.x.link===3&&s.x.sub===3&&(!s.b||s.b.ready===3)&&
+    s.t&&s.t.links.every(row=>row.phase!==0);
+}
+function confirmed(s,asleep){
+  if(s.settings?.config)return !!both(s)&&s.x.sleep===Number(asleep)&&
+    s.t.links.every(r=>r.phase===1&&matches(r,pair(s.settings.config)[+asleep]));
+  const target=s.settings?.policy===2?(asleep?'balancedSleep':'balancedActive'):
+    s.settings?.policy===1?'fixed':asleep?'idle':'active';
+  return !!both(s)&&s.x.sleep===Number(asleep)&&
+    s.t.links.every(row=>profile(row)===target)&&
+    s.t.links[0].interval===s.t.links[1].interval;
+}
+const gapLimit=4500;
+function advance(previous,s,elapsed){
+  const old=previous?.last;
+  // Discard a pending or successful trial on any interruption. Never use CNX idle bits as evidence.
+  const continuous=old&&elapsed>=0&&elapsed<=gapLimit&&s.x.ms>old.x.ms&&
+    s.x.ms-old.x.ms<=gapLimit&&s.x.drops===old.x.drops&&s.x.scans===old.x.scans&&
+    sameConfig(s.settings?.config,old.settings?.config)&&s.settings?.policy===old.settings?.policy&&s.settings?.minutes===old.settings?.minutes&&Boolean(s.b)===Boolean(old.b)&&both(s)&&both(old);
+  const next={last:s,idle:continuous?previous.idle:null,wake:continuous?previous.wake:null};
+  // A new sleep or a regression to pending timing invalidates the prior pass.
+  if(next.wake&&!confirmed(s,false)){next.wake=null;next.idle=null}
+  if(confirmed(s,true))return {last:s,idle:s,wake:null};
+  if(next.idle&&!next.wake&&confirmed(s,false))next.wake=s;
+  return next;
+}
+// Synthetic demo packets. No personal captures are shipped.
+const samples=['Left joining','Subscription complete','Right only','Both reconnected',
+  'After typing','Before sleep','Receiver asleep'].map((name,i)=>{
+  const p=new Uint8Array(32),v=new DataView(p.buffer);
+  p.set([2,240,67,78,88,49]);
+  p.set([3,i===2?2:3,i===0||i===2?2:3,i===6?1:0,i===6?3:0],16);
+  v.setUint32(21,300000+i*30000,true);
+  p[25]=p[26]=122+2*i;
+  return [name,Array.from(p)];
+});
+function sampleStatus(i){return decode('X',new DataView(Uint8Array.from(samples[i][1]).buffer))}
+function example(i){
+  if(i<samples.length)return {x:sampleStatus(i),t:null,b:null};
+  const idle=i===8, pending=i===9, securing=i===10;
+  const x={...sampleStatus(4),sub:securing?1:3,sleep:+idle,idle:idle?3:pending?2:0};
+  const t={sleep:x.sleep,sub:x.sub,links:[0,1].map(j=>{
+    if(securing&&j===1)return {interval:0,latency:0,timeout:0,phase:0,attempts:0,requests:0,completions:0,errors:0,code:0};
+    const slow=idle||(pending&&j===1);
+    return {interval:slow?16:12,latency:slow?259:30,timeout:slow?1100:600,
+      phase:pending&&j===1?2:1,attempts:1,requests:4,completions:slow?3:4,errors:0,code:0};
+  })};
+  const b={encrypted:securing?1:3,bonded:3,authenticated:securing?1:3,ready:securing?1:3,usbErrors:0,recoveries:0,
+    links:[0,1].map(j=>({stage:securing&&j===1?2:5,failure:securing&&j===1?1:0,inputs:j?62:94,ageMs:idle?607000:j?10320:430}))};
+  const settings={minutes:5,remaining:idle?0:252,sleep:x.sleep,batteries:securing?[87,255]:[87,93],policy:2};
+  return {x,t,b,settings};
+}
+// Capture only the counters at the two radio observations. Later input cannot
+// turn a button-only wake into proof of the first key arriving over USB.
+function wakeEvidence({idle,wake}){
+  if(!idle||!wake)return null;
+  const reports=(wake.x.tx-idle.x.tx+256)%256;
+  const sides=wake.b&&idle.b?wake.b.links.flatMap((r,i)=>
+    r.inputs!==idle.b.links[i].inputs?[['Left','Right'][i]]:[]):null;
+  const input=sides?sides.length>0:wake.x.rx!==idle.x.rx;
+  return {sides,input,reports,inputAndUsb:input&&reports>0};
+}
+function trialText(trial,previewing){
+  const s=trial.last;
+  if(!s.t)return ['Timing unavailable','CNX1 shows idle flags only. This receiver cannot confirm sleep or wake timing through the monitor.','warn'];
+  if(previewing)return ['Preview only','Connect the receiver to start a continuous check. Selecting samples never counts as a live pass.','muted'];
+  if(!both(s))return ['Waiting for both halves','Both links must stay subscribed with current timing. Any interrupted check has been cleared.','warn'];
+  if(trial.wake){
+    const ev=wakeEvidence(trial);
+    const side=ev.sides?.length?ev.sides.join(' and ')+' input':ev.input?'Input':'No new input';
+    const evidence=side+' observed, '+ev.reports+' USB report'+(ev.reports===1?'':'s')+' between samples. ';
+    const speed=(s.t.links[0].interval*1.25)+' ms';
+    return [(ev.inputAndUsb?'Verified timing':'Timing only')+' · both links at '+speed,
+      evidence+(ev.inputAndUsb?'Check the first character in the editor.':'Input and USB delivery remain unconfirmed.'),
+      ev.inputAndUsb?'good':'warn'];
+  }
+  if(trial.idle)return s.x.sleep?['Idle confirmed · ready to wake','Type a character in an editor while keeping this tab visible.','good']:
+    ['Waiting for active timing','The receiver is awake. Waiting for both controllers to confirm the active settings.','warn'];
+  return s.x.sleep?['Waiting for idle timing','Sleep is reported. Both links still need to confirm the same idle profile.','warn']:
+    ['Waiting for sleep','Keep this tab visible and leave both halves untouched until the receiver sleeps.','muted'];
+}
+function renderLink({x,t,b,settings},i){
+  const level=settings?.batteries[i];
+  const bit=1<<i,up=!!(x.link&bit),sub=up&&!!(x.sub&bit);
+  const timing=t?.links[i],diag=b?.links[i],encrypted=up&&!!(b?.encrypted&bit);
+  const ready=sub&&!!(b?.ready&bit)&&diag.stage===5;
+  const state=!up?(diag?.stage===6?'Retrying':'Offline'):diag?stages[diag.stage]:sub?'Subscribed':'Connecting';
+  const card=document.createElement('div');card.className='half';
+  // All fields are fixed labels or validated numeric values.
+  const checks=[[x.saved&bit,'Enrolled'],[up,'Radio'],[sub,'Subscribed']];
+  if(b)checks.push([ready,'In sync']);
+  const fields=[];
+  let interval='—',phase=t?'Offline':'Unavailable',description='This build reports idle flags only.';
+  if(t){
+    description='No timing observation on this link.';
+    if(up&&timing.phase){
+      interval=timing.interval*1.25+' ms';
+      phase=phases[timing.phase];
+      const quietMs=timing.interval*1.25*(timing.latency+1);
+      const gap=quietMs>=1000?quietMs/1000+' s':quietMs+' ms';
+      description='Up to '+gap+' between quiet check-ins';
+      fields.push(['Allowed skips',timing.latency],['Link timeout',timing.timeout/100+' s']);
+    }
+    fields.push(['Attempts / requests',timing.attempts+' / '+timing.requests],
+      ['Completions / errors',timing.completions+' / '+timing.errors],
+      ['Last timing error',timing.code?hex(timing.code):'None']);
+  }
+  if(b)fields.push(['Encryption',!up?'Offline':encrypted?'Encrypted':'Unencrypted',!up?'muted':encrypted?'good':'bad'],
+    ['Enrollment stored',b.bonded&bit?'Yes':'No'],
+    ['Authenticated',!up?'Offline':encrypted&&(b.authenticated&bit)?'Yes':'No'],
+    ['Accepted inputs',diag.inputs],['Last input',diag.ageMs===null?'None':duration(diag.ageMs)+' ago'],
+    ['Last failure',failures[diag.failure],diag.failure?'warn':'']);
+  else fields.push(['Encryption','Unknown'],['Per-side inputs','Unavailable']);
+  const battery=up&&level<=100?'<span class="battery '+(level<20?'low':'')+'"><i style="--level:'+level+'%"></i>'+level+'%</span>':'';
+  card.innerHTML='<div class="row"><h2>'+labels[bit]+battery+'</h2><span class="mono '+((b?ready:sub)?'good':'warn')+'">'+state+'</span></div>'+
+    '<div class="tags">'+checks.map(([on,label])=>'<span class="'+(on?'yes':'')+'">'+label+'</span>').join('')+'</div>'+
+    '<div class="measure"><div class="row"><b>'+interval+'</b><span class="caps '+(phase==='Confirmed'?'good':'warn')+'">'+phase+'</span></div><p>'+description+'</p></div>'+
+    '<dl class="list">'+fields.map(([name,value,style])=>'<div><dt>'+name+'</dt><dd class="'+(style||'')+'">'+value+'</dd></div>').join('')+'</dl>';
+  return card;
+}
+let current=null,session=null;
+$('showDetails').onclick=()=>$('showDetails').setAttribute('aria-expanded',$('dashboard').classList.toggle('expanded'));
+const chooser=$('minutes');
+for(let m=1;m<=60;m++)chooser.add(new Option(m+' min',m));
+let editor=null;
+for(const i of [0,1]){
+  const field=document.createElement('fieldset');
+  field.id='field'+i;
+  field.innerHTML='<legend>'+(i?'Sleep':'Active')+'</legend><div class="timingFields">'+
+    '<label>Interval (ms)<select id="ms'+i+'"></select></label>'+
+    '<label>Skips<input type="number" step="1" min="0" max="499" id="skip'+i+'"></label>'+
+    '<label>Timeout (s)<select id="sec'+i+'"></select></label></div>';
+  $('fields').append(field);
+  for(let n=15;n<=(i?200:30);n+=5)$('ms'+i).add(new Option(n,n));
+  for(let n=2;n<=12;n++)$('sec'+i).add(new Option(n,n));
+  $('preset'+i).onclick=()=>pickMode(i);
+}
+$('preset2').onclick=()=>pickMode(2);
+function loadEditor(settings){
+  const c=structuredClone(settings.config);
+  editor={base:settings.config,c,dirty:false};
+  $('separate').checked=!sameConfig(...c.custom);
+  for(const i of [0,1]){
+    const [ms,n,sec]=c.custom[i];
+    $('ms'+i).value=ms;$('skip'+i).value=n;$('sec'+i).value=sec;
+  }
+}
+function refreshEditor(){
+  if(!current||!editor||session?.saving)return;
+  const {c}=editor;
+  if(c.mode===2){
+    const timing=i=>[+$('ms'+i).value,$('skip'+i).valueAsNumber,+$('sec'+i).value];
+    c.custom=[timing(0),timing($('separate').checked?1:0)];
+  }
+  editor.dirty=!sameConfig(c,editor.base);
+  if(session)session.notice='';
+  timerPanel(current.trial.last,current.source==='live');
+}
+function pickMode(mode){
+  if(!editor||session?.saving)return;
+  editor.c.mode=mode;
+  // A preset never writes an unfinished custom draft.
+  if(mode!==2)editor.c.custom=structuredClone(editor.base.custom);
+  refreshEditor();
+}
+$('fields').oninput=refreshEditor;
+$('separate').onchange=refreshEditor;
+$('restoreCustom').onclick=()=>{
+  if(!editor||session?.saving)return;
+  $('separate').checked=false;
+  for(const i of [0,1]){
+    $('ms'+i).value=15;$('skip'+i).value=49;$('sec'+i).value=3;
+  }
+  editor.c.timers[2]=5;
+  refreshEditor();
+};
+$('discard').onclick=()=>{
+  editor=null;
+  timerPanel(current.trial.last,current.source==='live');
+};
+function renderProfiles(s,live,canEdit,busy){
+  const cfg=s.settings?.config;
+  $('profiles').hidden=!cfg;
+  if(!cfg){editor=null;return}
+  if(!editor||(!editor.dirty&&!sameConfig(editor.base,cfg)))loadEditor(s.settings);
+  const {c,dirty}=editor;
+  const mode=c.mode,editable=(!live||canEdit)&&!busy;
+  const conflict=!sameConfig(editor.base,cfg);
+  const m=c.timers[mode];
+  for(const j of [0,1,2])$('preset'+j).setAttribute('aria-pressed',String(mode===j));
+  for(const el of $('profiles').querySelectorAll('input,select,button'))el.disabled=!editable;
+  $('discard').hidden=!dirty;
+  $('editTiming').hidden=mode!==2;
+  $('field1').hidden=!$('separate').checked;
+  chooser.value=String(m);chooser.disabled=!editable;
+  set('profileState',live?'Saved · '+titles[cfg.mode]+(confirmed(s,!!s.x.sleep)?' · Both links confirmed':' · Awaiting both links'):'Preview · Changes stay here');
+  set('modeHelp',[
+    'One setting for typing and sleep. Each half can skip quiet check-ins immediately. The timer changes the sleep indicator without changing Bluetooth speed.',
+    'Adapted from Cornix v1.12. The LilyGO uses 15 ms while awake because it cannot reliably restore the original 7.5 ms with both halves connected. Sleep uses the factory 200 ms interval and may delay the first key.',
+    'Applies to both halves. The receiver remembers your last saved custom settings when you switch presets.'
+  ][mode]);
+  let valid=false;
+  try{
+    validateConfig(c);
+    requireValue(!conflict,'Settings changed elsewhere. Discard changes to reload.');
+    const [a,z]=pair(c);
+    const line=([ms,n,sec])=>ms+' ms · '+n+' skips · '+sec+' s timeout · '+ms*(1+n)+' ms quiet gap';
+    set('gapText',sameConfig(a,z)?line(a):'Awake '+line(a)+' / Sleep '+line(z),'small good');
+    valid=true;
+  }catch(e){set('gapText',e.message,'small warn')}
+  $('save').disabled=!live||!editable||!dirty||!valid;
+  set('settingNote',!live?'Preview only. Connect to save.':busy?'Checking saved settings…':!canEdit?'Waiting for receiver status.':
+    dirty?(valid?'Unsaved · '+titles[mode]+' · '+m+' min':'Resolve the warning before saving.'):session.notice||'Saved on the LilyGO.','small '+(dirty?'warn':'muted'));
+  if(dirty)set('saved','Sleep after '+m+' min');
+  if(dirty)set('caption','Current timer');
+}
+async function saveProfiles(s){
+  if(!editor?.dirty||$('save').disabled||s.saving||!s.settings||document.hidden||current?.source!=='live'||Date.now()-s.at>gapLimit)return;
+  const {base,c}=structuredClone(editor),generation=s.generation;
+  const valid=()=>session===s&&generation===s.generation&&!document.hidden&&s.device.opened&&current?.source==='live';
+  s.saving=true;clearTimeout(s.timer);
+  timerPanel(current.trial.last,true);
+  try{
+    if(s.busy)await new Promise(resolve=>s.drained=resolve);
+    if(!valid()||Date.now()-s.at>gapLimit||!consistent(current.trial.last))return;
+    requireValue(sameConfig(current.trial.last.settings.config,base),'The saved profile changed.');
+    const ack=await read(s,'S',profilePacket(c,base));
+    if(!valid())return;
+    requireValue(sameConfig(ack?.config,c),'Profile acknowledgement differed.');
+    const check=await read(s,'S');
+    if(!valid())return;
+    requireValue(sameConfig(check?.config,c),'Profile readback differed.');
+    editor=null;
+    s.notice='Saved and read back from the LilyGO.';
+    s.trial=advance(null,{...current.trial.last,settings:check},0);
+    render(s.trial,'live');
+  }catch(error){
+    if(session===s)stop(error.message+' Profile save unconfirmed.'+again);
+  }finally{
+    s.saving=false;
+    if(session===s&&!document.hidden){
+      if(current)timerPanel(current.trial.last,true);
+      s.timer=setTimeout(()=>poll(s),0);
+    }
+  }
+}
+
+function timerPanel(s,live){
+  const settings=s.settings;
+  const canEdit=!!(settings&&live&&session?.settings&&consistent(s));
+  const busy=!!session?.saving;
+  const draft=canEdit&&session.draft;
+  chooser.value=String(draft||settings?.minutes||5);
+  chooser.disabled=!canEdit||busy;
+  $('save').disabled=!canEdit||busy||!draft||draft===settings.minutes;
+  $('save').textContent=busy?'Saving…':'Save to receiver';
+  const left=settings?.remaining;
+  const clock=settings?String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0'):'—';
+  set('count',s.x.sleep?'Zzz':clock);
+  $('dial').style.setProperty('--fill',settings?(100*left/(settings.minutes*60))+'%':'0%');
+  set('caption',s.x.sleep?'Asleep':settings?'Until sleep':'Timer');
+  set('saved',settings?'Sleep after '+settings.minutes+' min':'Sleep timer');
+  const note=!live?'Preview only. Connect to edit the timer.':!canEdit?(settings?'Waiting for consistent receiver status.':'This receiver firmware supports monitoring only.'):
+    busy?'Waiting for confirmation…':draft?'Unsaved change.':session.notice||'Saved on the LilyGO. Applies to both halves.';
+  set('settingNote',note,canEdit&&!draft&&!busy?'small good':'small muted');
+  renderProfiles(s,live,canEdit,busy);
+}
+chooser.onchange=()=>{
+  if(editor&&!session?.saving){
+    editor.c.timers[editor.c.mode]=Number(chooser.value);
+    return refreshEditor();
+  }
+  const s=session;
+  if(!s?.settings||!current||s.saving)return;
+  const value=Number(chooser.value);
+  s.draft=value===current.trial.last.settings.minutes?0:value;
+  s.notice='';
+  timerPanel(current.trial.last,true);
+};
+function savePacket(m){
+  requireValue(Number.isInteger(m)&&m>=1&&m<=60,'Choose 1 to 60 minutes.');
+  const packet=new Uint8Array(32);
+  packet.set([3,240,67,78,83,33,m,255^m,73,68,76,69]);
+  return packet;
+}
+$('save').onclick=async()=>{
+  const s=session;
+  if(s?.policy===3)return saveProfiles(s);
+  if(!s?.settings||!s.draft||s.saving||document.hidden||current?.source!=='live'||!consistent(current.trial.last)||Date.now()-s.at>gapLimit)return;
+  const m=s.draft;
+  const generation=s.generation;
+  s.saving=true;clearTimeout(s.timer);
+  timerPanel(current.trial.last,true);
+  try{
+    // Finish any status read before starting the single write. Never replay a timed-out write.
+    if(s.busy)await new Promise(resolve=>s.drained=resolve);
+    const valid=()=>s===session&&generation===s.generation&&current?.source==='live'&&consistent(current.trial.last)&&!document.hidden&&s.device.opened;
+    if(!valid()||Date.now()-s.at>gapLimit)return;
+    const ack=await read(s,'S',savePacket(m));
+    if(!valid())return;
+    requireValue(ack&&ack.policy===s.policy&&ack.minutes===m,'Timer change was not acknowledged.');
+    const check=await read(s,'S');
+    if(!valid())return;
+    requireValue(check&&check.policy===s.policy&&check.minutes===m,'Timer readback differed.');
+    current.trial.last.settings=check;
+    s.draft=0;s.notice='Saved and verified on the LilyGO.';
+    s.trial=advance(null,current.trial.last,0);
+    render(s.trial,'live');
+  }catch(error){
+    if(session===s)stop(error.message+' Timer change unconfirmed.'+again);
+  }finally{
+    s.saving=false;
+    if(session===s&&!document.hidden){
+      if(current)timerPanel(current.trial.last,true);
+      s.timer=setTimeout(()=>poll(s),current?1000:0);
+    }
+  }
+};
+
+function render(trial,source){
+  const s=trial.last,{x,t,b}=s,previewing=source!=='live';
+  current={trial,source};
+  timerPanel(s,!previewing);
+  set('mode',previewing?(source==='synthetic'?'Simulated · Preview':'Simulated · Preview'):'Live · USB',previewing?'warn':'good');
+  set('versions',['CNX1',t?'CNT1':'',b?'CNB1':'',s.settings?'CNS1':''].filter(Boolean).join(' · '));
+  set('uptime','Uptime '+duration(x.ms));
+  const active=x.sub&x.link,waiting=x.link&~x.sub;
+  let title=!consistent(s)?'Link state is changing':waiting?labels[waiting]+(waiting===3?' are':' is')+' still connecting':
+    !active?'No input subscription':active!==3?labels[active]+' is subscribed':
+    b&&b.ready!==3?'Initial sync in progress':b?'Both halves are ready':'Both halves are subscribed';
+  const info=[];
+  if(!t)info.push('Actual timing unavailable. Idle flags alone cannot confirm a transition.');
+  else if(!consistent(s))info.push('The replies disagree. Waiting for a fresh sample.');
+  else if(confirmed(s,true))info.push(s.settings?.policy===2?'Both halves can go up to 5.2 seconds between quiet check-ins.':'Both links confirm the sleep settings.');
+  else if(confirmed(s,false))info.push('Both links confirm the active profile.');
+  else info.push('The current profile is unconfirmed on one or both links.');
+  if(!b)info.push('Encryption unknown.');
+  else if(x.link&~b.encrypted)info.push('Unencrypted link detected. Avoid sensitive typing.');
+  else if(x.link&~b.authenticated)info.push('Pairing authentication is unconfirmed.');
+  set('title',title);set('detail',info.join(' '));
+  set('power',x.sleep?'Sleep':'Awake','caps '+(x.sleep?'warn':'good'));
+  $('sides').replaceChildren(renderLink(s,0),renderLink(s,1));
+  for(const k of ['rx','tx','drops','errors'])set(k,x[k]);
+  const extra=[s.settings?.config?titles[s.settings.config.mode]:s.settings?.policy===2?'Balanced · 15 / 20 ms':s.settings?'Fixed interval':'Idle flags · '+labels[x.idle],x.window?'Enrollment · '+x.window+' s':'Enrollment closed',
+    'Link attempts · '+x.scans,'Last drop · '+(x.reason?hex(x.reason):'None')];
+  if(b)extra.push('USB errors / retries · '+b.usbErrors+' / '+b.recoveries);
+  $('extra').replaceChildren(...extra.map(value=>{const el=document.createElement('span');el.textContent=value;return el}));
+  const [headline,detail,style]=trialText(trial,previewing);
+  if($('trialState').textContent!==headline)set('trialState',headline,style);
+  set('trialDetail',detail);
+  $('dashboard').hidden=false;$('resetTrial').disabled=previewing||!t;$('export').disabled=false;
+}
+function preview(){
+  if(session)return;
+  const i=Number($('sample').value);
+  editor=null;
+  const demo=example(i);
+  if(i===7){
+    demo.settings.config=defaultConfig();demo.settings.policy=3;
+    for(const r of demo.t.links){r.latency=49;r.timeout=300}
+  }
+  render(advance(null,demo,0),i<samples.length?'saved':'synthetic');
+}
+const options=[...samples.map(([label])=>'Demo · '+label),'Demo · Active links','Demo · Idle confirmed','Demo · Wake pending','Demo · Securing right'];
+for(const [i,label] of options.entries())$('sample').add(new Option(label,i));
+$('sample').value='7';$('sample').onchange=preview;
+preview();
+function clearLive(mode){
+  current=null;editor=null;$('profiles').hidden=true;
+  $('save').disabled=chooser.disabled=true;
+  set('settingNote','Waiting for a fresh status sample.','small muted');
+  set('count','—');set('saved','Sleep timer');set('caption','Timer');$('dial').style.setProperty('--fill','0%');
+  if(session){session.trial=null;session.draft=0;session.notice=''}
+  $('export').disabled=true;$('resetTrial').disabled=true;$('dashboard').hidden=true;
+  set('mode',mode,'warn');set('trialState','Check paused','warn');set('trialDetail','Waiting for a fresh status sample.');
+  set('uptime','');set('versions','');
+}
+$('resetTrial').onclick=()=>{
+  if(session&&current)render(session.trial=advance(null,current.trial.last,0),'live');
+};
+function report({source,trial}){
+  return {format:'cornix-monitor-v1',source,units:{interval:'1.25 ms',latency:'events',timeout:'10 ms',ms:'uptime ms'},
+    sides:['left','right'],status:trial.last.x,timing:trial.last.t,diagnostics:trial.last.b,settings:trial.last.settings,
+    verification:source==='live'?{idle:trial.idle,wake:trial.wake,radioTimingVerified:!!trial.wake,
+      evidence:wakeEvidence(trial),verified:wakeEvidence(trial)?.inputAndUsb===true}:null};
+}
+$('export').onclick=()=>{
+  if(!current)return;
+  if(session&&Date.now()-session.at>gapLimit){clearLive('Stale');return}
+  const url=URL.createObjectURL(new Blob([JSON.stringify(report(current),null,2)],{type:'application/json'}));
+  const a=document.createElement('a');a.href=url;a.download='cornix-'+current.source+'-report.json';a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+const again=' Close Vial and other monitors, then reconnect.';
+function stop(message){
+  const old=session;session=null;
+  if(old){
+    clearTimeout(old.timer);clearTimeout(old.expiry);old.reject?.(Error('Disconnected.'));
+    if(old.receive)old.device.removeEventListener('inputreport',old.receive);
+    if(old.device.opened)old.device.close().catch(()=>{});
+  }
+  $('sampleLabel').hidden=false;$('connect').textContent='Connect via USB';
+  set('message',message);preview();
+}
+function read(s,kind,packet=request(kind)){
+  return new Promise((resolve,reject)=>{
+
+    let sent=false,reply;
+    const watch=setTimeout(()=>finish(Error('CN'+kind+'1 timed out.')),2200);
+    function finish(error){
+      clearTimeout(watch);s.reject=null;s.reply=null;
+      if(error)reject(error);else resolve(reply);
+    }
+    s.reject=finish;
+    s.reply=e=>{
+      try{
+        requireValue(e.reportId===0&&reply===undefined,'Unexpected report or duplicate reply.');
+        reply=decode(kind,e.data,packet);
+        if(sent)finish();
+      }catch(error){finish(error)}
+    };
+    s.device.sendReport(0,packet).then(()=>{
+      if(s.reject!==finish)return;
+      sent=true;if(reply!==undefined)finish();
+    },()=>{if(s.reject===finish)finish(Error('USB request failed.'))});
+  });
+}
+async function poll(s){
+  if(session!==s||s.busy||s.saving||document.hidden)return;
+  clearTimeout(s.timer);
+  const generation=s.generation;
+  const valid=()=>session===s&&generation===s.generation&&!document.hidden;
+  s.busy=true;
+  try{
+    requireValue(s.device.opened,'Receiver closed.');
+    const start=Date.now();
+    // A wake can fall between any two HID reads. Retry a torn sample once
+    // before replacing the last coherent baseline. Never retry a write.
+    let x,t,b,settings;
+    for(let pass=0;pass<2;pass++){
+      x=await read(s,'X');
+      if(!valid())return;
+      t=s.timing===false?null:await read(s,'T');
+      if(!valid())return;
+      b=s.diagnostics===false?null:await read(s,'B');
+      if(!valid())return;
+      settings=s.settings===false?null:await read(s,'S');
+      if(!valid())return;
+      if(consistent({x,t,b,settings}))break;
+    }
+    requireValue((s.settings!==true||settings)&&(!s.policy||s.policy===settings?.policy),'Receiver timer or policy changed.');
+    if(!s.settings&&settings)editor=null;
+    s.policy=settings?.policy;
+    s.settings=!!settings;
+    requireValue((s.timing!==true||t)&&(s.diagnostics!==true||b),'Receiver capabilities changed.');
+    s.timing=!!t;s.diagnostics=!!b;
+    const now=Date.now();
+    requireValue(now-start<=gapLimit&&(!s.trial||s.trial.last.x.ms!==x.ms),'Stale receiver status.');
+    if(s.trial?.last.settings?.minutes!==settings?.minutes||!sameConfig(s.trial?.last.settings?.config,settings?.config))s.notice='';
+    s.trial=advance(s.trial,{x,t,b,settings},now-s.at);s.at=now;
+    clearTimeout(s.expiry);
+    s.expiry=setTimeout(()=>{if(session===s)clearLive('Stale')},gapLimit);
+    set('message','');render(s.trial,'live');
+  }catch(err){
+    if(session===s)stop(err.message+again);
+  }finally{
+    s.busy=false;s.drained?.();s.drained=null;
+    if(session===s&&!s.saving&&!document.hidden)s.timer=setTimeout(()=>poll(s),generation===s.generation?1300:0);
+  }
+}
+$('connect').onclick=async()=>{
+  if(session)return stop('Disconnected. Showing preview data.');
+  if(!localPage||!navigator.hid)return stop('WebHID requires desktop Chrome or Edge and a secure local page.');
+  $('connect').disabled=true;
+  set('message','');
+  try{
+    const devices=await navigator.hid.requestDevice({filters:[filter]});
+    if(!devices.length)return;
+    const d=devices[0];
+    requireValue(devices.length===1&&d.vendorId===filter.vendorId&&d.productId===filter.productId&&
+      d.productName==='Cornix Receiver'&&d.collections.some(c=>c.usagePage===filter.usagePage&&c.usage===filter.usage)&&!d.opened,
+      'Select only the Cornix Receiver interface.');
+    const s={device:d,at:0,generation:0,busy:false};
+    session=s;
+    $('sampleLabel').hidden=true;clearLive('Connecting');
+    await d.open();
+    if(session!==s){if(d.opened)await d.close();return}
+    s.receive=e=>{if(session===s&&e.target===d){
+      if(s.reply)s.reply(e);else stop('Unexpected USB activity.'+again);
+    }};
+    d.addEventListener('inputreport',s.receive);
+    $('connect').textContent='Disconnect';
+    poll(s);
+  }catch(err){stop(err.name==='NotAllowedError'?'No device selected.':'Cannot open the Cornix Receiver.'+again)}
+  finally{$('connect').disabled=false}
+};
+navigator.hid?.addEventListener('disconnect',e=>{if(session?.device===e.device)stop('Receiver unplugged. Showing preview data.')});
+document.addEventListener('visibilitychange',()=>{
+  const s=session;if(!s)return;
+  if(document.hidden){
+    s.generation++;clearTimeout(s.timer);clearTimeout(s.expiry);clearLive('Paused');
+  }else if(s.receive)poll(s);
+});
+window.addEventListener('pagehide',()=>stop(''));
+// Offline release preflight. No transport, persistence, URL inputs or arbitrary file names.
+const filenames={receiver:'cornix-lilygo-receiver.app.bin',left:'cornix-left.uf2',right:'cornix-right.uf2'};
+const appLimit=0x300000,uf2Limit=2*(0x90000-0x1000);
+function manifestEntries(data){
+  requireValue(data?.format==='cornix-release-v1'&&Array.isArray(data.images)&&
+    data.images.length>0&&data.images.length<=3,'Expected a cornix-release-v1 manifest with one to three images.');
+  const roles=new Set(),digests=new Set();
+  for(const item of data.images){
+    requireValue(item&&typeof item.role==='string'&&Object.hasOwn(filenames,item.role)&&
+      filenames[item.role]===item.file&&!roles.has(item.role),'Unknown, mismatched or duplicate image role.');
+    requireValue(Number.isSafeInteger(item.size)&&item.size>0&&item.size<=(item.role==='receiver'?appLimit:uf2Limit),
+      'Unexpected size or image outside its application area.');
+    requireValue(typeof item.sha256==='string'&&/^[0-9a-f]{64}$/.test(item.sha256)&&!digests.has(item.sha256),
+      'Invalid or duplicate SHA-256 digest.');
+    roles.add(item.role);digests.add(item.sha256);
+  }
+  return data.images;
+}
+const digest=async bytes=>new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+const hexDigest=async bytes=>Array.from(await digest(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+function checkUF2(bytes){
+  const n=bytes.length/512;
+  requireValue(Number.isInteger(n)&&n>0&&bytes.length<=uf2Limit,'UF2 size exceeds the Cornix app range or ends mid-block.');
+  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  const word=i=>view.getUint32(i,true);
+  for(let i=0;i<n;i++){
+    const at=i*512;
+    const fields=[0x0a324655,0x9e5d5157,0x2000,0x1000+i*256,256,i,n,0xada52840];
+    requireValue(fields.every((v,j)=>word(at+j*4)===v)&&word(at+508)===0x0ab16f30&&
+      bytes.subarray(at+288,at+508).every(v=>v===0),'Invalid Cornix nRF52840 UF2 block '+i+'.');
+  }
+  const sp=word(32),reset=word(36);
+  requireValue(sp>0x20000000&&sp<=0x20040000&&sp%4===0&&reset%2===1&&
+    reset>=0x1001&&reset<0x1000+n*256,'UF2 stack or reset vector outside the app.');
+}
+async function checkApp(bytes){
+  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  const word=i=>view.getUint32(i,true);
+  requireValue(bytes.length>=288&&bytes.length<=appLimit&&bytes[0]===0xe9&&bytes[1]>0&&bytes[1]<=16&&
+    bytes[2]===2&&bytes[3]===0x4f&&view.getUint16(12,true)===9&&bytes[23]===1&&word(32)===0xabcd5432&&
+    new TextDecoder().decode(bytes.subarray(80,112)).replace(/\0+$/,'')==='cornix-lilygo-receiver',
+    'Expected the Cornix ESP32-S3 app alone. Merged images and bootloaders are rejected.');
+  // usb_probe shares the package descriptor but lacks the receiver's USB product string.
+  const product=new TextEncoder().encode('Cornix Receiver');
+  requireValue(bytes.some((b,i)=>b===product[0]&&product.every((c,j)=>bytes[i+j]===c)),
+    'Missing the receiver product string. Check for a diagnostic image.');
+  const ranges=[];
+  const entry=word(4);
+  let pos=24,checksum=0xef,entryFound=false;
+  for(let i=0;i<bytes[1];i++){
+    requireValue(pos+8<=bytes.length,'Truncated ESP segment header.');
+    const address=word(pos),length=word(pos+4);pos+=8;
+    requireValue(length%4===0&&pos+length<=bytes.length,'Invalid ESP segment length.');
+    ranges.push([pos,pos+length]);
+    const mapped=(address>=0x3c000000&&address<0x3e000000)||(address>=0x42000000&&address<0x44000000);
+    requireValue(!mapped||(address-pos)%65536===0,'Invalid ESP flash alignment.');
+    if(i===0)requireValue(address===0x3c000020&&length>=256,'Invalid app descriptor segment.');
+    if(address>=0x40370000&&address<=entry&&entry<address+length&&address+length<=0x403e0000)entryFound=true;
+    for(const v of bytes.subarray(pos,pos+length))checksum^=v;
+    pos+=length;
+  }
+  const end=(pos+16)&~15;
+  requireValue(entryFound&&bytes.length===end+32&&bytes[end-1]===checksum,
+    'Invalid ESP entry, checksum or trailing data.');
+  const expected=await digest(bytes.subarray(0,end));
+  requireValue(expected.every((b,i)=>b===bytes[end+i]),'Invalid embedded ESP SHA-256.');
+  return ranges;
+}
+function same(a,b){return a.length===b.length&&a.every((v,i)=>b[i]===v)}
+function slot(bytes,tag,side,ranges){
+  const marker=new TextEncoder().encode('CNX-LTK-'+tag+'-V01!');
+  let start=-1;
+  for(let i=bytes.indexOf(marker[0]);i!==-1;i=bytes.indexOf(marker[0],i+1)){
+    if(!marker.every((v,j)=>bytes[i+j]===v))continue;
+    requireValue(start===-1,'Duplicate provisioning slot.');
+    start=i;
+  }
+  const pos=start+marker.length;
+  requireValue(start>=0&&ranges.some(([lo,hi])=>lo<=start&&pos+36<=hi),'Missing or truncated provisioning slot.');
+  const record=bytes.subarray(pos,pos+36);
+  requireValue([67,51,88,side].every((v,i)=>record[i]===v),'Blank template or incorrect half. Use a personalized release.');
+  return record;
+}
+function checkDistinct(records){
+  const fields=[];
+  for(const record of records){
+    for(const field of [record.subarray(4,20),record.subarray(20,36)]){
+      requireValue(!field.every(v=>v===0)&&!field.every(v=>v===255)&&!fields.some(f=>same(f,field)),
+        'Missing or repeated provisioning material.');
+      fields.push(field);
+    }
+  }
+}
+async function verifyRelease(manifest,files){
+  requireValue(!!globalThis.crypto?.subtle,'SHA-256 unavailable. Use a secure local page.');
+  requireValue(manifest&&manifest.size>0&&manifest.size<=32768,'Choose a JSON manifest up to 32 KiB.');
+  let data;
+  try{data=JSON.parse(await manifest.text())}catch{throw Error('Cannot read the JSON manifest.')}
+  const entries=manifestEntries(data);
+  const map=new Map(files.map(f=>[f.name,f]));
+  requireValue(files.length===entries.length&&map.size===entries.length&&entries.every(e=>map.has(e.file)),
+    'Select each file listed in the manifest exactly once, with no extra images.');
+  const results=[],receiver=[],halves=[],buffers=[];
+  try{
+    for(const item of entries){
+      const file=map.get(item.file);
+      requireValue(file.size===item.size,item.file+' · Size mismatch.');
+      const bytes=new Uint8Array(await file.arrayBuffer());
+      buffers.push(bytes);
+      requireValue(bytes.length===item.size&&await hexDigest(bytes)===item.sha256,item.file+' · SHA-256 mismatch.');
+      if(item.role==='receiver'){
+        const ranges=await checkApp(bytes);
+        for(const i of [0,1])receiver.push(slot(bytes,'RX'+i,i,ranges));
+      }else{
+        checkUF2(bytes);
+        const payload=new Uint8Array(bytes.length/2);
+        buffers.push(payload);
+        for(let i=0;i<bytes.length;i+=512)payload.set(bytes.subarray(i+32,i+288),i/2);
+        const side=item.role==='left'?0:1;
+        halves[side]=slot(payload,'NRF',side,[[0,payload.length]]);
+      }
+      results.push(item.file+' · '+bytes.length.toLocaleString('en-US')+' bytes · SHA-256 and structure match');
+    }
+    checkDistinct(receiver);
+    checkDistinct(halves.filter(Boolean));
+    for(const i of [0,1])if(receiver[i]&&halves[i])
+      requireValue(same(receiver[i],halves[i]),'The receiver and half belong to different sets.');
+    results.push(entries.length===3?'Both halves match the receiver’s provisioning records.':
+      'Partial set only. Compatibility with missing devices is unverified.');
+    return results;
+  }finally{
+    // Never place provisioning material in the DOM, logs, report or storage.
+    for(const buffer of buffers)buffer.fill(0);
+  }
+}
+let fileRun=0;
+function invalidate(){fileRun++;set('fileResult','');$('verify').disabled=false}
+$('manifest').onchange=$('images').onchange=invalidate;
+function clearFiles(){$('images').value='';$('manifest').value='';invalidate()}
+$('clear').onclick=clearFiles;
+window.addEventListener('pagehide',clearFiles);
+$('verify').onclick=async()=>{
+  const run=++fileRun;
+  $('verify').disabled=true;
+  set('fileResult','Checking local files…','muted');
+  try{
+    const lines=await verifyRelease($('manifest').files[0],Array.from($('images').files));
+    if(run!==fileRun)return;
+    set('fileResult','','good');
+    for(const line of lines){
+      const el=document.createElement('p');el.textContent=line;$('fileResult').append(el);
+    }
+  }catch(error){if(run===fileRun)set('fileResult',error.message,'bad')}
+  finally{if(run===fileRun){
+    $('images').value='';$('manifest').value='';$('verify').disabled=false;
+  }}
+};
+</script></body></html>

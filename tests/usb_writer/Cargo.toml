@@ -1,0 +1,15 @@
+[package]
+name = "cornix-usb-writer-test"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "writer.rs"
+doctest = false
+
+[dependencies]
+critical-section = { version = "1", features = ["std"] }
+embassy-time = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1", features = ["mock-driver", "generic-queue-8"] }
+embassy-sync = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1", features = ["std"] }
+embassy-futures = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }

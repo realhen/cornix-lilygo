@@ -1,0 +1,480 @@
+--- /dev/null
++++ b/rmk/src/cornix_links.rs
+@@ -0,0 +1,105 @@
++//! Per-side transport lifecycle. No key codes or addresses cross the status interface.
++#[derive(Clone, Copy, Eq, PartialEq, Debug)]
++#[repr(u8)]
++pub enum Stage {
++    Offline = 0,
++    Radio,
++    Securing,
++    Discovery,
++    Subscribed,
++    Ready,
++    Retry,
++}
++
++#[derive(Clone, Copy)]
++pub struct Link {
++    pub stage: Stage,
++    pub error: u8,
++    pub inputs: u32,
++    last_input: Option<u64>,
++    failures: u8,
++    retry_at: u64,
++    subscribing: bool,
++}
++
++impl Link {
++    pub const EMPTY: Self = Self {
++        stage: Stage::Offline,
++        error: 0,
++        inputs: 0,
++        last_input: None,
++        failures: 0,
++        retry_at: 0,
++        subscribing: false,
++    };
++
++    pub fn available(self, now: u64) -> bool {
++        matches!(self.stage, Stage::Offline | Stage::Retry) && now >= self.retry_at
++    }
++
++    pub fn secure(self) -> bool {
++        matches!(
++            self.stage,
++            Stage::Discovery | Stage::Subscribed | Stage::Ready
++        )
++    }
++
++    pub fn enter(&mut self, stage: Stage) {
++        self.stage = stage;
++        self.subscribing = false;
++        if stage == Stage::Ready {
++            self.failures = 0;
++        }
++    }
++
++    pub fn subscribing(&mut self) {
++        self.subscribing = true;
++    }
++
++    pub fn input(&mut self, now: u64) {
++        if self.stage == Stage::Ready {
++            self.inputs = self.inputs.wrapping_add(1);
++            self.last_input = Some(now);
++        }
++    }
++
++    pub fn stop(&mut self, now: u64, reason: u8) {
++        self.error = if reason != 0 {
++            reason
++        } else {
++            match self.stage {
++                Stage::Discovery if self.subscribing => 3,
++                Stage::Discovery => 2,
++                Stage::Subscribed => 5,
++                Stage::Ready => 6,
++                _ => 1,
++            }
++        };
++        self.enter(Stage::Retry);
++        self.retry_at = now.saturating_add(500 << self.failures.min(3));
++        self.failures = self.failures.saturating_add(1);
++    }
++
++    fn encode(self, now: u64, out: &mut [u8]) {
++        out[0] = self.stage as u8;
++        out[1] = self.error;
++        out[2..6].copy_from_slice(&self.inputs.to_le_bytes());
++        let age = self.last_input.map_or(u32::MAX, |last| {
++            now.saturating_sub(last).min(u64::from(u32::MAX - 1)) as u32
++        });
++        out[6..10].copy_from_slice(&age.to_le_bytes());
++    }
++}
++
++pub fn ready(links: [Link; 2]) -> u8 {
++    (links[0].stage == Stage::Ready) as u8 | (((links[1].stage == Stage::Ready) as u8) << 1)
++}
++
++pub fn encode(links: [Link; 2], enrolled: u8, usb: (u8, u8), now: u64, out: &mut [u8]) {
++    let secure = links[0].secure() as u8 | ((links[1].secure() as u8) << 1);
++    out[2..6].copy_from_slice(b"CNB1");
++    // The transport only enters Discovery after authenticated encryption.
++    out[6..12].copy_from_slice(&[secure, enrolled, secure, ready(links), usb.0, usb.1]);
++    links[0].encode(now, &mut out[12..22]);
++    links[1].encode(now, &mut out[22..32]);
++}
+--- a/rmk/src/cornix_commissioning.rs
++++ b/rmk/src/cornix_commissioning.rs
+@@ -41,6 +41,10 @@
+ #[path = "cornix_timing.rs"]
+ pub(crate) mod timing;
+ 
++#[cfg(feature = "split_usb_receiver")]
++#[path = "cornix_links.rs"]
++pub(crate) mod links;
++
+ // Bench status only. No matrix state, key data, macro bytes or writable controls.
+ #[cfg(feature = "split_usb_receiver")]
+ pub mod status {
+@@ -48,6 +52,50 @@
+     use super::timing::Tracker;
+     use core::cell::Cell;
+     use embassy_sync::blocking_mutex::Mutex;
++
++    use super::links::{self, Link, Stage};
++    static SESSIONS: Mutex<crate::RawMutex, Cell<[Link; 2]>> = Mutex::new(Cell::new([Link::EMPTY; 2]));
++
++    fn now() -> u64 {
++        embassy_time::Instant::now().as_millis()
++    }
++
++    pub(crate) fn change(id: usize, f: impl FnOnce(&mut Link)) {
++        SESSIONS.lock(|cell| {
++            let mut state = cell.get();
++            f(&mut state[id]);
++            cell.set(state);
++        });
++    }
++
++    pub(crate) fn available(id: usize) -> bool {
++        SESSIONS.lock(|cell| cell.get()[id].available(now()))
++    }
++
++    pub(crate) fn input(id: usize) {
++        change(id, |link| link.input(now()));
++    }
++
++    pub(crate) fn synced(id: usize) {
++        change(id, |link| link.enter(Stage::Ready));
++    }
++
++    pub(crate) fn stop(id: usize, reason: u8) {
++        change(id, |link| link.stop(now(), reason));
++        DROPS.fetch_add(1, Relaxed);
++        LINKS.fetch_and(!(1 << id), Relaxed);
++        READY.fetch_and(!(1 << id), Relaxed);
++        record_timing(id, Tracker::EMPTY);
++    }
++
++    pub fn input_ready() -> u8 {
++        SESSIONS.lock(|cell| links::ready(cell.get()))
++    }
++
++    pub(crate) fn link_snapshot(out: &mut [u8]) {
++        let state = SESSIONS.lock(|cell| cell.get());
++        links::encode(state, ENROLLED.load(Relaxed), crate::usb::recovery_counters(), now(), out);
++    }
+ 
+     static LINKS_TIMING: Mutex<crate::RawMutex, Cell<[Tracker; 2]>> = Mutex::new(Cell::new([Tracker::EMPTY; 2]));
+ 
+--- a/rmk/src/host/via/mod.rs
++++ b/rmk/src/host/via/mod.rs
+@@ -62,6 +62,11 @@
+                 BigEndian::write_u16(&mut report.input_data[1..3], VIA_PROTOCOL_VERSION);
+             }
+             ViaCommand::GetKeyboardValue => {
++                #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                if report.output_data[1..6] == *b"\xf0CNB?" {
++                    crate::cornix_commissioning::status::link_snapshot(&mut report.input_data);
++                    return;
++                }
+                 #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+                 if report.output_data[1..6] == *b"\xf0CNT?" {
+                     crate::cornix_commissioning::status::timing_snapshot(&mut report.input_data);
+--- a/rmk/src/split/driver.rs
++++ b/rmk/src/split/driver.rs
+@@ -113,6 +113,12 @@
+             if self.send(&message).await.is_err() {
+                 return;
+             }
++        }
++
++        #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++        {
++            crate::cornix_commissioning::status::synced(self.id);
++            crate::state::set_peripheral_connected(self.id, true);
+         }
+ 
+         #[cfg(feature = "dfu_split")]
+@@ -176,7 +182,6 @@
+ 
+     /// Process a single message from the peripheral.
+     async fn process_peripheral_message(&self, split_message: SplitMessage) {
+-        trace!("Got message from peripheral: {:?}", split_message);
+         match split_message {
+             SplitMessage::Key(e) => match e.source {
+                 KeyboardEventSource::Key(key_pos) => {
+@@ -185,6 +190,8 @@
+                         error!("Invalid peripheral row/col: {} {}", key_pos.row, key_pos.col);
+                         return;
+                     }
++                    #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                    crate::cornix_commissioning::status::input(self.id);
+                     publish_event_async(KeyboardEvent::key(
+                         key_pos.row + self.matrix_config.row_offset,
+                         key_pos.col + self.matrix_config.col_offset,
+@@ -192,7 +199,11 @@
+                     ))
+                     .await;
+                 }
+-                _ => publish_event_async(e).await,
++                _ => {
++                    #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                    crate::cornix_commissioning::status::input(self.id);
++                    publish_event_async(e).await
++                }
+             },
+             // Non-key events are drop-on-full to keep the split read loop responsive.
+             SplitMessage::Pointing(e) => publish_event(e),
+--- a/rmk/src/split/ble/central.rs
++++ b/rmk/src/split/ble/central.rs
+@@ -1,5 +1,5 @@
+ #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+-use crate::cornix_commissioning::status as bench;
++use crate::cornix_commissioning::{status as bench, links::Stage};
+ #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+ use core::sync::atomic::Ordering::Relaxed as BENCH_ORDER;
+ use core::pin::Pin;
+@@ -180,30 +180,36 @@
+     ended: &Channel<NoopRawMutex, usize, { crate::NUM_SPLIT_PERIPHERALS }>,
+ ) {
+     use crate::cornix_commissioning::{HALVES, close, seconds_left};
+-    let mut enrolled = [false; 2];
+     let mut linked = [false; 2];
+-    for (id, addr) in HALVES.into_iter().enumerate() {
+-        if let Ok(Some(StorageValue::PeerAddress(p))) = read(StorageKey::PeerAddress(id as u8)).await {
+-            enrolled[id] = p.is_valid && p.address == addr;
+-        }
+-    }
+     let mut central = stack.central();
+     wait_for_stack_started().await;
++    // No generic discovery or plaintext fallback on an unpersonalized template.
++    if super::security::install_receiver(stack) != 3 {
++        for id in 0..2 {
++            bench::change(id, |link| link.stop(0, 1));
++        }
++        core::future::pending::<()>().await;
++    }
++    for id in 0..2 {
++        if super::security::enrolled(id).await {
++            bench::ENROLLED.fetch_or(1 << id, BENCH_ORDER);
++        }
++    }
+     loop {
+         while let Ok(id) = ended.try_receive() {
+             if let Some(link) = linked.get_mut(id) {
+                 *link = false;
+             }
+         }
+-        bench::ENROLLED.store(enrolled[0] as u8 | ((enrolled[1] as u8) << 1), BENCH_ORDER);
+-        if enrolled.iter().all(|&yes| yes) {
++        let saved = bench::ENROLLED.load(BENCH_ORDER);
++        if saved == 3 {
+             close();
+         }
+         let open = seconds_left() != 0;
+         let targets: heapless::Vec<Address, 2> = HALVES
+             .iter()
+             .enumerate()
+-            .filter(|(id, _)| !linked[*id] && (enrolled[*id] || open))
++            .filter(|(id, _)| !linked[*id] && bench::available(*id) && (saved & (1 << *id) != 0 || open))
+             .map(|(_, addr)| Address::random(*addr))
+             .collect();
+         if targets.is_empty() {
+@@ -229,19 +235,14 @@
+                     conn.disconnect();
+                     continue;
+                 };
+-                if linked[id] || (!enrolled[id] && seconds_left() == 0) {
++                if linked[id] || !bench::available(id) ||
++                    (bench::ENROLLED.load(BENCH_ORDER) & (1 << id) == 0 && seconds_left() == 0) {
+                     conn.disconnect();
+                     continue;
+                 }
+-                if !enrolled[id] {
+-                    let peer = StorageItem::PeerAddress(PeerAddress::new(id as u8, true, HALVES[id]));
+-                    if crate::storage::store(peer).await.is_err() {
+-                        conn.disconnect();
+-                        Timer::after_millis(500).await;
+-                        continue;
+-                    }
+-                    enrolled[id] = true;
+-                }
++                // Each side handles its own encryption, discovery and retries.
++                bench::change(id, |link| link.enter(Stage::Radio));
++                bench::LINKS.fetch_or(1 << id, BENCH_ORDER);
+                 linked[id] = true;
+                 conns[id].send(conn).await;
+             }
+@@ -315,24 +316,42 @@
+             loop {
+                 let conn = conns[id].receive().await;
+                 #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+-                bench::LINKS.fetch_or(1 << id, BENCH_ORDER);
+-                set_peripheral_connected(id, true);
+-                if let Err(e) = run_central_manager_task(id, stack, &conn, matrix_configs[id]).await {
++                let result = async {
++                    bench::change(id, |link| link.enter(Stage::Securing));
++                    let enrolled = bench::ENROLLED.load(BENCH_ORDER) & (1 << id) != 0;
++                    if let Err(reason) = super::security::secure_central(stack, id, &conn, enrolled).await {
++                        bench::stop(id, reason);
++                        conn.disconnect();
++                        return Ok(());
++                    }
++                    bench::ENROLLED.fetch_or(1 << id, BENCH_ORDER);
++                    bench::change(id, |link| link.enter(Stage::Discovery));
++                    let setup_limit = async {
++                        Timer::after_secs(8).await;
++                        if bench::input_ready() & (1 << id) != 0 {
++                            core::future::pending::<()>().await;
++                        }
++                    };
++                    let manager = run_central_manager_task(id, stack, &conn, matrix_configs[id]);
++                    let (result, reason) = match select(manager, setup_limit).await {
++                        Either::First(result) => (result, 0),
++                        Either::Second(()) => (Ok(()), 4),
++                    };
++                    bench::stop(id, reason);
++                    conn.disconnect();
++                    result
++                }.await;
++                #[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver")))]
++                let result = {
++                    set_peripheral_connected(id, true);
++                    run_central_manager_task(id, stack, &conn, matrix_configs[id]).await
++                };
++                if let Err(e) = result {
+                     error!("BLE central error: {:?}", e);
+                 }
+-                #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+-                {
+-                    bench::DROPS.fetch_add(1, BENCH_ORDER);
+-                    bench::LINKS.fetch_and(!(1 << id), BENCH_ORDER);
+-                    bench::READY.fetch_and(!(1 << id), BENCH_ORDER);
+-                    bench::IDLE.fetch_and(!(1 << id), BENCH_ORDER);
+-                    bench::record_timing(id, crate::cornix_commissioning::timing::Tracker::EMPTY);
+-                }
+                 set_peripheral_connected(id, false);
+-                // Dropping the last handle files a disconnect request that the stack
+-                // runner serves on its own; the pause lets that finish and lets the
+-                // peripheral advertise again, so the reconnect finds a clean state.
+                 drop(conn);
++                #[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver")))]
+                 Timer::after_millis(500).await;
+                 ended.send(id).await;
+             }
+@@ -531,7 +550,7 @@
+     let done = TimingSignal::new();
+     let (Either3::First(e) | Either3::Second(e) | Either3::Third(e)) = select3(
+         ble_central_task(&client, conn, #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating")))] &done),
+-        discover_and_run_manager(id, &client, matrix_config),
++        discover_and_run_manager(id, &client, matrix_config, #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))] conn),
+         #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating")))]
+         track_timing(stack, conn, id, &done),
+         #[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating"))))]
+@@ -634,6 +653,15 @@
+                 info!("Connection lost: {:?}", reason);
+                 break;
+             }
++            #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++            if matches!(event, ConnectionEvent::BondLost | ConnectionEvent::PairingFailed(_)
++                | ConnectionEvent::PairingComplete { .. } | ConnectionEvent::PassKeyDisplay(_)
++                | ConnectionEvent::PassKeyConfirm(_) | ConnectionEvent::PassKeyInput | ConnectionEvent::OobRequest)
++                || !super::security::authorized(conn)
++            {
++                conn.disconnect();
++                break;
++            }
+         }
+     };
+ 
+@@ -645,10 +673,11 @@
+ 
+ /// Discover the split service on the connected peripheral, then run its
+ /// [`PeripheralManager`] over the GATT link.
+-async fn discover_and_run_manager<C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool>(
++async fn discover_and_run_manager<'a, C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool>(
+     id: usize,
+-    client: &GattClient<'_, C, P, 10>,
++    client: &GattClient<'a, C, P, 10>,
+     matrix_config: PeripheralMatrixConfig,
++    #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))] conn: &Connection<'a, P>,
+ ) -> Result<(), BleHostError<C::Error>> {
+     let services = client
+         .services_by_uuid(&Uuid::new_long(SPLIT_SERVICE_UUID.to_le_bytes()))
+@@ -665,10 +694,16 @@
+         .characteristic_by_uuid::<GattSplitMessage>(service, &Uuid::new_long(MESSAGE_TO_PERIPHERAL_UUID.to_le_bytes()))
+         .await?;
+     info!("Subscribing notifications");
++    #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++    bench::change(id, |link| link.subscribing());
+     let listener = client.subscribe(&message_to_central, false).await?;
++    #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++    bench::change(id, |link| link.enter(Stage::Subscribed));
+     #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+     bench::READY.fetch_or(1 << id, BENCH_ORDER);
+     let split_ble_driver = BleSplitCentralDriver {
++        #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))] conn,
++        #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))] initial: 3,
+         listener,
+         message_to_peripheral,
+         client,
+@@ -750,6 +785,8 @@
+     listener: NotificationListener<'b, { trouble_host::config::GATT_CLIENT_NOTIFICATION_MTU }>,
+     message_to_peripheral: Characteristic<GattSplitMessage>,
+     client: &'c GattClient<'a, C, P, 10>,
++    #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))] conn: &'c Connection<'a, P>,
++    #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))] initial: u8,
+ }
+ 
+ impl<'a, 'b, 'c, C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool> SplitReader
+@@ -757,12 +794,15 @@
+ {
+     async fn read(&mut self) -> Result<SplitMessage, SplitDriverError> {
+         let data = self.listener.next().await;
++        #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++        if !super::security::authorized(self.conn) {
++            return Err(SplitDriverError::Disconnected);
++        }
+         let message = postcard::from_bytes(data.as_ref()).map_err(|_| {
+             #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+             bench::ERRORS.fetch_add(1, BENCH_ORDER);
+             SplitDriverError::DeserializeError
+         })?;
+-        debug!("Received split message: {:?}", message);
+ 
+         // Key events from the peripheral count as activity for sleep management
+         if matches!(message, SplitMessage::Key(_) | SplitMessage::Pointing(_)) {
+@@ -780,6 +820,20 @@
+ {
+     async fn write(&mut self, message: &SplitMessage) -> Result<usize, SplitDriverError> {
+         let gatt_msg = GattSplitMessage::try_from(message)?;
++        #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++        {
++            if !super::security::authorized(self.conn) {
++                return Err(SplitDriverError::Disconnected);
++            }
++            // Require peer acknowledgements for the startup state, then keep
++            // normal LED and layer traffic off the ATT request/response path.
++            if self.initial != 0 {
++                self.client.write_characteristic(&self.message_to_peripheral, gatt_msg.as_gatt())
++                    .await.map_err(|_| SplitDriverError::Disconnected)?;
++                self.initial -= 1;
++                return Ok(gatt_msg.len);
++            }
++        }
+         if let Err(e) = self
+             .client
+             .write_characteristic_without_response(&self.message_to_peripheral, gatt_msg.as_gatt())
+@@ -790,6 +844,8 @@
+                 return Err(SplitDriverError::Disconnected);
+             }
+             error!("BLE message_to_peripheral_write error: {:?}", e);
++            #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++            return Err(SplitDriverError::Disconnected);
+         }
+ 
+         Ok(gatt_msg.len)

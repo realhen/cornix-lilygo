@@ -1,0 +1,392 @@
+--- a/rmk/src/usb/mod.rs
++++ b/rmk/src/usb/mod.rs
+@@ -8,7 +8,9 @@
+ use embassy_usb::class::hid::device::{HidReader, HidReaderWriter, HidWriter, RequestHandler};
+ use embassy_usb::class::hid::{HidProtocolMode, ReportId};
+ use embassy_usb::control::OutResponse;
+-use embassy_usb::driver::{Driver, EndpointError};
++use embassy_usb::driver::Driver;
++#[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver")))]
++use embassy_usb::driver::EndpointError;
+ use embassy_usb::{Builder, Handler, UsbDevice};
+ use rmk_types::DEVICE_INFO_STRING_MAX_LEN;
+ use rmk_types::connection::{ConnectionType, UsbState};
+@@ -26,7 +28,18 @@
+ use crate::hid::{
+     CompositeReport, CompositeReportType, HidError, HidWriterTrait, KeyboardReport, MOUSE_REPORT_SIZE, Report,
+ };
+-use crate::state::{current_usb_state, run_led_reader, set_host_led_indicator, set_usb_state};
++use crate::state::{current_usb_state, run_led_reader, set_host_led_indicator};
++#[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver")))]
++use crate::state::set_usb_state;
++
++#[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++mod recovery;
++#[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++mod cornix;
++#[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++pub(crate) use cornix::{recovery_counters, session_id, split_disconnected};
++#[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++use cornix::set_usb_state;
+ 
+ #[cfg(feature = "_dfu")]
+ pub(crate) mod dfu;
+@@ -95,6 +108,7 @@
+ }
+ 
+ impl<'d, D: Driver<'d>> UsbKeyboardWriter<'_, 'd, D> {
++    #[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver")))]
+     pub(crate) async fn run_writer(&mut self) -> ! {
+         loop {
+             let report = USB_REPORT_CHANNEL.receive().await;
+@@ -714,6 +728,8 @@
+         // mode only changes what GET_PROTOCOL answers and whether composite
+         // reports are sent.
+         BOOT_MODE.store(protocol == HidProtocolMode::Boot, Ordering::Relaxed);
++        #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++        cornix::protocol_changed();
+         OutResponse::Accepted
+     }
+ }
+--- /dev/null
++++ b/rmk/src/usb/cornix.rs
+@@ -0,0 +1,123 @@
++//! One Cornix sender. USB handlers and this writer run together in the same
++//! UsbTransport task. The signal interrupts a suspended wait, backoff or IN
++//! write. The generation survives multiple bus events coalescing into one wake.
++use core::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
++
++use embassy_futures::select::{Either3, select3};
++use embassy_time::{Duration, Instant, Timer, with_timeout};
++
++use super::recovery::{Action, Pending};
++use super::{
++    BOOT_MODE, Driver, Either, HidWriterTrait, RawMutex, Signal, USB_REMOTE_WAKEUP,
++    USB_REPORT_CHANNEL, UsbKeyboardWriter, UsbState, current_usb_state, select,
++};
++
++static SESSION: AtomicU32 = AtomicU32::new(0);
++static CHANGED: Signal<RawMutex, ()> = Signal::new();
++static SPLIT_DROPS: AtomicU8 = AtomicU8::new(0);
++static ERRORS: AtomicU8 = AtomicU8::new(0);
++static RETRIES: AtomicU8 = AtomicU8::new(0);
++
++pub(crate) fn recovery_counters() -> (u8, u8) {
++    (ERRORS.load(Relaxed), RETRIES.load(Relaxed))
++}
++
++pub(super) fn set_usb_state(state: UsbState) {
++    crate::state::set_usb_state(state);
++    if matches!(state, UsbState::Enabled | UsbState::Disabled) {
++        SESSION.fetch_add(1, Relaxed);
++        // The old configuration may have queued all-up reports during the
++        // transport transition. The new host begins with clean HID state.
++        USB_REPORT_CHANNEL.clear();
++    }
++    USB_REMOTE_WAKEUP.reset();
++    CHANGED.signal(());
++}
++
++pub(super) fn protocol_changed() {
++    CHANGED.signal(());
++}
++
++fn now() -> u64 {
++    Instant::now().as_millis()
++}
++
++pub(crate) fn session_id() -> u32 {
++    SESSION.load(Relaxed)
++}
++
++pub(crate) fn split_disconnected() {
++    SPLIT_DROPS.fetch_add(1, Relaxed);
++}
++
++fn drops() -> u8 {
++    SPLIT_DROPS.load(Relaxed)
++}
++
++impl<'d, D: Driver<'d>> UsbKeyboardWriter<'_, 'd, D> {
++    pub(crate) async fn run_writer(&mut self) -> ! {
++        let mut pending = Pending::new(session_id(), drops());
++        loop {
++            CHANGED.reset();
++            let state = current_usb_state();
++            let session = session_id();
++            let boot = BOOT_MODE.load(Relaxed);
++            let time = now();
++            pending.change_session(session, drops());
++            if matches!(state, UsbState::Disabled | UsbState::Enabled) {
++                CHANGED.wait().await;
++                continue;
++            }
++
++            // Drain before making a resume/retry decision so an already
++            // queued release supersedes stale state. Bound work per pass.
++            // Leave normal traffic in the RMK FIFO with its usual backpressure.
++            if pending.buffered() || state == UsbState::Suspended {
++                for _ in 0..crate::REPORT_CHANNEL_SIZE {
++                    let Ok(report) = USB_REPORT_CHANNEL.try_receive() else {
++                        break;
++                    };
++                    pending.push(report, time);
++                }
++            }
++            pending.synchronize(drops(), boot, time);
++            match pending.next(state == UsbState::Suspended, time) {
++                Action::Wake => USB_REMOTE_WAKEUP.signal(()),
++                Action::Wait(deadline) => {
++                    let timer = async {
++                        if let Some(ms) = deadline {
++                            Timer::at(Instant::from_millis(ms)).await;
++                        } else {
++                            core::future::pending::<()>().await;
++                        }
++                    };
++                    if let Either3::Third(report) =
++                        select3(CHANGED.wait(), timer, USB_REPORT_CHANNEL.receive()).await
++                    {
++                        pending.push(report, now());
++                    }
++                }
++                Action::Send { index, retry } => {
++                    if retry {
++                        RETRIES.fetch_add(1, Relaxed);
++                    }
++                    // Each report fits a single packet (8/8 or <=10/16).
++                    // In the pinned ESP Synopsys driver all awaits precede
++                    // arming the FIFO. Cancellation cannot resend a partial
++                    // packet. A successful submission is not a host ACK.
++                    let write = with_timeout(
++                        Duration::from_millis(20),
++                        self.write_report(pending.report(index)),
++                    );
++                    if let Either::Second(result) = select(CHANGED.wait(), write).await {
++                        let success = matches!(result, Ok(Ok(_)));
++                        if !success {
++                            ERRORS.fetch_add(1, Relaxed);
++                        }
++                        pending.complete(index, success, now());
++                    }
++                }
++            }
++        }
++    }
++}
+--- /dev/null
++++ b/rmk/src/usb/recovery.rs
+@@ -0,0 +1,175 @@
++//! Fixed-size backlog for one Cornix USB configuration. This is the same
++//! state machine exercised by tests/usb_recovery.rs in the receiver project.
++use crate::hid::Report;
++
++const CAPACITY: usize = 16;
++const FRESH_MS: u64 = 500;
++const ISOLATE_AFTER: u8 = 4;
++
++#[derive(Debug, PartialEq, Eq)]
++pub(super) enum Action {
++    Wait(Option<u64>),
++    Wake,
++    Send { index: usize, retry: bool },
++}
++
++#[derive(Default, Copy, Clone)]
++struct Endpoint {
++    failures: u8,
++    retry_at: u64,
++}
++
++fn endpoint(report: &Report) -> usize {
++    usize::from(!matches!(report, Report::KeyboardReport(_)))
++}
++
++pub(super) struct Pending {
++    reports: [Option<Report>; CAPACITY],
++    len: usize,
++    endpoints: [Endpoint; 2],
++    last_progress: u64,
++    wake_requested: bool,
++    overflow: bool,
++    session: u32,
++    drops: u8,
++}
++
++impl Pending {
++    pub(super) fn new(session: u32, drops: u8) -> Self {
++        Self {
++            reports: [const { None }; CAPACITY],
++            len: 0,
++            endpoints: [Endpoint::default(); 2],
++            last_progress: 0,
++            wake_requested: false,
++            overflow: false,
++            session,
++            drops,
++        }
++    }
++
++    pub(super) fn report(&self, index: usize) -> &Report {
++        self.reports[index].as_ref().unwrap()
++    }
++
++    fn remove(&mut self, index: usize) {
++        self.reports[index..self.len].rotate_left(1);
++        self.len -= 1;
++        self.reports[self.len] = None;
++    }
++
++    // A keyboard report includes all modifiers and all held keys. Keep the
++    // newest of each kind in arrival order, including all-up reports. Never
++    // manufacture a global release on a single half's disconnect. RMK supplies
++    // the corrected state through its existing per-side release processor.
++    fn reconcile(&mut self, only: Option<usize>) {
++        for i in (0..self.len).rev() {
++            let report = self.report(i);
++            if only.is_some_and(|ep| ep != endpoint(report)) {
++                continue;
++            }
++            if (i + 1..self.len)
++                .any(|j| core::mem::discriminant(self.report(j)) == core::mem::discriminant(report))
++            {
++                self.remove(i);
++            } else if let Some(Report::MouseReport(mouse)) = &mut self.reports[i] {
++                // Buttons are absolute. Movement, wheel and pan are deltas.
++                mouse.x = 0;
++                mouse.y = 0;
++                mouse.wheel = 0;
++                mouse.pan = 0;
++            }
++        }
++    }
++
++    pub(super) fn push(&mut self, report: Report, now: u64) {
++        if self.len == 0 {
++            self.last_progress = now;
++        }
++        if self.len == CAPACITY {
++            self.overflow = true;
++            self.reconcile(None);
++        }
++        let ep = endpoint(&report);
++        self.reports[self.len] = Some(report);
++        self.len += 1;
++        if self.overflow || now.saturating_sub(self.last_progress) >= FRESH_MS {
++            self.reconcile(None);
++        } else if self.endpoints[ep].failures >= ISOLATE_AFTER {
++            self.reconcile(Some(ep));
++        }
++    }
++
++    pub(super) fn change_session(&mut self, session: u32, drops: u8) {
++        if self.session != session {
++            // Even a complete reset + reconfiguration between two polls must
++            // invalidate the previous host's in-flight report.
++            *self = Self::new(session, drops);
++        }
++    }
++
++    pub(super) fn buffered(&self) -> bool {
++        self.wake_requested || self.endpoints.iter().any(|ep| ep.failures > 0)
++    }
++
++    pub(super) fn synchronize(&mut self, drops: u8, boot: bool, now: u64) {
++        if self.drops != drops || now.saturating_sub(self.last_progress) >= FRESH_MS {
++            self.reconcile(None);
++            self.drops = drops;
++        }
++        if boot {
++            for i in (0..self.len).rev() {
++                if endpoint(self.report(i)) != 0 {
++                    self.remove(i);
++                }
++            }
++            self.endpoints[1] = Endpoint::default();
++        }
++    }
++
++    pub(super) fn next(&mut self, suspended: bool, now: u64) -> Action {
++        if suspended {
++            if self.len != 0 && !self.wake_requested {
++                self.wake_requested = true;
++                return Action::Wake;
++            }
++            return Action::Wait(None);
++        }
++        self.wake_requested = false;
++        let mut earliest = u64::MAX;
++        for index in 0..self.len {
++            let ep = self.endpoints[endpoint(self.report(index))];
++            if now >= ep.retry_at {
++                return Action::Send {
++                    index,
++                    retry: ep.failures > 0,
++                };
++            }
++            earliest = earliest.min(ep.retry_at);
++            // Keep strict FIFO through transient errors. Once an endpoint
++            // only has repair snapshots, it must not strand releases on the
++            // other endpoint. Within each endpoint order is always preserved.
++            if ep.failures < ISOLATE_AFTER {
++                break;
++            }
++        }
++        Action::Wait((earliest != u64::MAX).then_some(earliest))
++    }
++
++    pub(super) fn complete(&mut self, index: usize, success: bool, now: u64) {
++        let ep = endpoint(self.report(index));
++        if success {
++            self.endpoints[ep] = Endpoint::default();
++            self.remove(index);
++            self.overflow = false;
++            self.last_progress = now;
++        } else {
++            let state = &mut self.endpoints[ep];
++            state.failures = state.failures.saturating_add(1);
++            state.retry_at = now + (1 << state.failures.min(6));
++            if state.failures >= ISOLATE_AFTER {
++                self.reconcile(Some(ep));
++            }
++        }
++    }
++}
+--- a/rmk/src/state.rs
++++ b/rmk/src/state.rs
+@@ -172,6 +172,11 @@
+     #[cfg(feature = "_ble")]
+     let profile = current_profile();
+ 
++    // A producer waiting on a full FIFO can miss a complete USB reset.
++    // Re-check its original configuration after the channel wakes it.
++    #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "_no_usb")))]
++    let usb_session = crate::usb::session_id();
++
+     let mut send = pin!(ch.send(report));
+     poll_fn(|cx| {
+         if active_transport() != Some(transport) {
+@@ -179,6 +184,10 @@
+         }
+         #[cfg(feature = "_ble")]
+         if current_profile() != profile {
++            return Poll::Ready(());
++        }
++        #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "_no_usb")))]
++        if transport == ConnectionType::Usb && crate::usb::session_id() != usb_session {
+             return Poll::Ready(());
+         }
+         send.as_mut().poll(cx)
+@@ -261,6 +270,12 @@
+ #[cfg(feature = "split")]
+ pub(crate) fn set_peripheral_connected(id: usize, connected: bool) {
+     if update_peripheral_slot(id, |s| {
++        // Only loss of an input-ready half invalidates buffered transitions.
++        // Failed pairing and discovery on the other side must not eat a tap.
++        #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "_no_usb")))]
++        if s.connected && !connected {
++            crate::usb::split_disconnected();
++        }
+         s.connected = connected;
+         if !connected {
+             s.battery = BatteryStatus::Unavailable;

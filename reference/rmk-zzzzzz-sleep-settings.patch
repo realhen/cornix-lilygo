@@ -1,0 +1,146 @@
+--- a/rmk/src/sleep.rs
++++ b/rmk/src/sleep.rs
+@@ -5,6 +5,10 @@
+ //! service, and publishes it as [`SleepStateEvent`] for everything else — the
+ //! display, and on split centrals the per-link connection-parameter followers
+ //! in `split::ble::central`.
++
++#[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++#[path = "cornix_idle.rs"]
++pub(crate) mod idle;
+ 
+ use core::sync::atomic::Ordering;
+ 
+@@ -51,17 +55,23 @@
+         "Sleep manager started with {}s timeout",
+         SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS
+     );
++    #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++    idle::load().await;
+     manage_sleep_state(Duration::from_secs(SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS.into())).await
+ }
+ 
+ /// The sleep state machine, separate from [`run_sleep_manager`] only so tests
+ /// can drive it with a short timeout (the configured one is 0 in test builds).
+-async fn manage_sleep_state(idle_timeout: Duration) -> ! {
++async fn manage_sleep_state(_idle_timeout: Duration) -> ! {
+     loop {
+         // Awake: sleep once the keyboard has been idle for `idle_timeout`, or as
+         // soon as something asks us to. The input is polled first so activity
+         // racing the timeout wins the tie instead of causing a spurious sleep.
+         loop {
++            #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++            let idle_timeout = idle::arm();
++            #[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver")))]
++            let idle_timeout = _idle_timeout;
+             match select(SLEEP_INPUT.wait(), Timer::after(idle_timeout)).await {
+                 Either::First(true) | Either::Second(_) => break,
+                 Either::First(false) => debug!("Activity detected, resetting sleep timeout"),
+--- /dev/null
++++ b/rmk/src/cornix_idle.rs
+@@ -0,0 +1,69 @@
++//! Receiver-local idle setting. Only explicit, framed writes may touch flash.
++use core::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
++use embassy_time::{Duration, Instant};
++
++const SLOT: u8 = 0xe2; // e0 and e1 are reserved for enrollment.
++static MINUTES: AtomicU8 = AtomicU8::new(0);
++static START_MS: AtomicU32 = AtomicU32::new(0);
++
++fn decode(bytes: &[u8]) -> Option<u8> {
++    match *bytes {
++        [b'S', 1, m @ 1..=60, check] if check == !m => Some(m),
++        _ => None,
++    }
++}
++
++pub(crate) async fn load() {
++    let saved = crate::storage::read_user_data(SLOT).await;
++    let default = (crate::SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS / 60) as u8;
++    MINUTES.store(saved.as_deref().and_then(decode).unwrap_or(default), Relaxed);
++}
++
++pub(super) fn arm() -> Duration {
++    START_MS.store(Instant::now().as_millis() as u32, Relaxed);
++    Duration::from_secs(u64::from(MINUTES.load(Relaxed)) * 60)
++}
++
++pub(crate) async fn save(req: &[u8]) -> u8 {
++    if req.len() != 32 || &req[..6] != b"\x03\xf0CNS!" || !(1..=60).contains(&req[6])
++        || req[7] != !req[6] || &req[8..12] != b"IDLE" || req[12..].iter().any(|&b| b != 0)
++    {
++        return 1;
++    }
++    let old = MINUTES.load(Relaxed);
++    if old == 0 {
++        return 3;
++    }
++    let m = req[6];
++    if old == m {
++        return 0;
++    }
++    let record = [b'S', 1, m, !m];
++    if crate::storage::store_user_data(SLOT, &record).await.is_err()
++        || crate::storage::read_user_data(SLOT).await.as_deref() != Some(record.as_slice())
++    {
++        return 2;
++    }
++    MINUTES.store(m, Relaxed);
++    if !crate::state::current_sleep_state() {
++        super::report_activity();
++    }
++    0
++}
++
++pub(crate) fn snapshot(out: &mut [u8], result: u8) {
++    let m = MINUTES.load(Relaxed);
++    let asleep = crate::state::current_sleep_state();
++    // Maximum awake countdown is one hour, safely inside the u32 wrap period.
++    let elapsed = (Instant::now().as_millis() as u32).wrapping_sub(START_MS.load(Relaxed));
++    let left = if asleep { 0 } else { (u32::from(m) * 60).saturating_sub(elapsed / 1000) };
++    out[2..].fill(0);
++    out[2..6].copy_from_slice(b"CNS1");
++    out[6] = m;
++    out[7] = if m == 0 { 3 } else { result };
++    out[8..10].copy_from_slice(&(left as u16).to_le_bytes());
++    out[10] = asleep as u8;
++    out[11..13].fill(255);
++    out[13] = 1; // Fixed interval with independent peripheral latency.
++}
++
+--- a/rmk/src/host/via/mod.rs
++++ b/rmk/src/host/via/mod.rs
+@@ -62,6 +62,20 @@
+                 BigEndian::write_u16(&mut report.input_data[1..3], VIA_PROTOCOL_VERSION);
+             }
+             ViaCommand::GetKeyboardValue => {
++                #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                if report.output_data[1..6] == *b"\xf0CNS?" {
++                    crate::sleep::idle::snapshot(&mut report.input_data, 0);
++                    for id in 0..2 {
++                        if let Some(rmk_types::battery::BatteryStatus::Available { level: Some(level), .. }) =
++                            crate::state::current_peripheral_battery_status(id)
++                        {
++                            if level <= 100 {
++                                report.input_data[11 + id] = level;
++                            }
++                        }
++                    }
++                    return;
++                }
+                 #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+                 if report.output_data[1..6] == *b"\xf0CNB?" {
+                     crate::cornix_commissioning::status::link_snapshot(&mut report.input_data);
+@@ -115,6 +129,12 @@
+                 }
+             }
+             ViaCommand::SetKeyboardValue => {
++                #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                if report.output_data[1..6] == *b"\xf0CNS!" {
++                    let result = crate::sleep::idle::save(&report.output_data).await;
++                    crate::sleep::idle::snapshot(&mut report.input_data, result);
++                    return;
++                }
+                 // Check the second u8
+                 match report.output_data[1].try_into() {
+                     Ok(v) => match v {

@@ -1,0 +1,32 @@
+--- a/rmk/src/split/ble/central.rs
++++ b/rmk/src/split/ble/central.rs
+@@ -111,22 +111,16 @@
+                     false
+                 }
+                 Err(_) => {
+-                    // None answered.
+-                    if crate::state::current_sleep_state() {
+-                        warn!("Connect timeout while asleep, keeping {} address(es)", pending.len());
+-                    } else {
+-                        warn!("Connect timeout, clearing {} address(es)", pending.len());
+-                        for &(id, _) in &pending {
+-                            peripheral_slots[id] = SlotState::NoAddr;
+-                        }
+-                    }
++                    // Remember learned peers. Losing a link must not reopen enrollment.
++                    warn!("Connect timeout, keeping {} address(es)", pending.len());
+                     false
+                 }
+             };
+-            // If connecting to the peripheral failed, and the central is sleeping,
+-            // don't keep connecting, just wait.
+-            if !connected {
+-                wait_until_wakeup(ended).await;
++            // This central has no local matrix, so with both halves off there
++            // is no input capable of waking it. Keep retrying learned peers
++            // with backoff while asleep instead of waiting for an impossible keypress.
++            if !connected && crate::state::current_sleep_state() {
++                Timer::after_secs(2).await;
+             }
+         } else if peripheral_slots.iter().all(|s| matches!(s, SlotState::Connected(_))) {
+             // All peripherals are connected: wait until a session ends.

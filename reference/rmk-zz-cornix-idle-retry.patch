@@ -1,0 +1,56 @@
+--- a/rmk/src/split/ble/peripheral.rs
++++ b/rmk/src/split/ble/peripheral.rs
+@@ -226,11 +226,14 @@
+         init_subrating_host_feature(stack).await;
+ 
+         let server = BleSplitPeripheralServer::new_default("rmk").unwrap();
++        // Use the full discovery window on boot, link loss and local input.
++        // After an unattended timeout, briefly check for the receiver every 17s.
++        let mut directed_window = Duration::from_secs(10);
+         loop {
+             update_status(|c| *c = ConnectionStatus::new());
+             publish_event(CentralConnectedEvent { connected: false });
+             publish_event(SleepStateEvent::new(false));
+-            match split_peripheral_advertise(id, central_addr, &mut peripheral, &server).await {
++            match split_peripheral_advertise(id, central_addr, &mut peripheral, &server, directed_window).await {
+                 Ok(conn) => {
+                     #[cfg(feature = "cornix_provisioned")]
+                     if conn.raw().peer_address() != Address::random(crate::cornix_commissioning::RECEIVER) {
+@@ -239,6 +242,7 @@
+                         Timer::after_millis(500).await;
+                         continue;
+                     }
++                    directed_window = Duration::from_secs(10);
+                     info!("Connected to the central");
+                     publish_event(CentralConnectedEvent { connected: true });
+                     let mut peripheral = SplitPeripheral::new(BleSplitPeripheralDriver::new(&server, &conn));
+@@ -278,7 +282,15 @@
+                     #[cfg(feature = "cornix_provisioned")]
+                     // Reconnect even if the USB receiver was moved while both
+                     // halves were idle. A local key skips the retry delay.
+-                    let _ = embassy_time::with_timeout(Duration::from_secs(15), sub.next_message_pure()).await;
++                    {
++                        directed_window = match embassy_time::with_timeout(
++                            Duration::from_secs(15),
++                            sub.next_message_pure(),
++                        ).await {
++                            Ok(_) => Duration::from_secs(10),
++                            Err(_) => Duration::from_secs(2),
++                        };
++                    }
+                     #[cfg(not(feature = "cornix_provisioned"))]
+                     let _ = sub.next_message_pure().await;
+                     continue;
+@@ -306,10 +318,11 @@
+     central_addr: Option<[u8; 6]>,
+     peripheral: &mut Peripheral<'a, C, DefaultPacketPool>,
+     server: &'b BleSplitPeripheralServer<'_>,
++    directed_window: Duration,
+ ) -> Result<GattConnection<'a, 'b, DefaultPacketPool>, BleHostError<C::Error>> {
+     if let Some(addr) = central_addr {
+         let directed = Adv::Directed(Address::random(addr));
+-        match advertise(peripheral, &server.server, directed, None, Duration::from_secs(10)).await {
++        match advertise(peripheral, &server.server, directed, None, directed_window).await {
+             #[cfg(not(feature = "cornix_provisioned"))]
+             Err(BleHostError::BleHost(Error::Timeout)) => warn!("[adv] Try update central_addr"),
+             result => return result,

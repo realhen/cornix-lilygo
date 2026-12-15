@@ -1,0 +1,11 @@
+--- a/rmk/src/usb/mod.rs
++++ b/rmk/src/usb/mod.rs
+@@ -164,6 +164,8 @@
+                     .write(&buf[0..n])
+                     .await
+                     .map_err(HidError::UsbEndpointError)?;
++                #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                crate::cornix_commissioning::status::TX.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                 Ok(n)
+             }
+             Report::MouseReport(r) => self.write_composite(CompositeReportType::Mouse, r).await,

@@ -1,0 +1,181 @@
+--- a/rmk/src/cornix_commissioning.rs
++++ b/rmk/src/cornix_commissioning.rs
+@@ -44,6 +44,10 @@
+ #[cfg(feature = "split_usb_receiver")]
+ #[path = "cornix_links.rs"]
+ pub(crate) mod links;
++
++#[cfg(feature = "split_usb_receiver")]
++#[path = "cornix_held.rs"]
++pub(crate) mod held;
+ 
+ // Bench status only. No matrix state, key data, macro bytes or writable controls.
+ #[cfg(feature = "split_usb_receiver")]
+--- /dev/null
++++ b/rmk/src/cornix_held.rs
+@@ -0,0 +1,54 @@
++//! The session owns its pending releases, including the 1 ms encoder pulse.
++//! Only the session for a given side touches its slot. Never hold a lock across
++//! an await, and never let a cancelled publication count as a delivered event.
++use crate::event::{Direction, KeyboardEvent, KeyboardEventSource, publish_event_async};
++use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
++
++static DOWN: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
++
++fn position(side: usize, input: KeyboardEvent) -> Option<u32> {
++    match input.source {
++        KeyboardEventSource::Key(p) if p.row / 4 == side as u8 && p.col < 7 => {
++            Some(u32::from((p.row % 4) * 7 + p.col))
++        }
++        KeyboardEventSource::RotaryEncoder(e) if e.id == side as u8 => match e.direction {
++            Direction::Clockwise => Some(28),
++            Direction::CounterClockwise => Some(29),
++            _ => None,
++        },
++        _ => None,
++    }
++}
++
++pub(crate) async fn forward(side: usize, input: KeyboardEvent) -> bool {
++    let Some(bits) = DOWN.get(side) else {
++        return false;
++    };
++    let Some(index) = position(side, input) else {
++        return false;
++    };
++    let bit = 1 << index;
++    // An orphan release can arrive after reconnect. A repeated press on an
++    // already-held position must not apply a layer or modifier twice.
++    if (bits.load(Relaxed) & bit != 0) == input.pressed {
++        return false;
++    }
++    publish_event_async(input).await;
++    bits.fetch_xor(bit, Relaxed);
++    true
++}
++
++pub(crate) async fn release(side: usize) {
++    let Some(bits) = DOWN.get(side) else { return };
++    loop {
++        let index = bits.load(Relaxed).trailing_zeros() as u8;
++        let event = match index {
++            0..=27 => KeyboardEvent::key(side as u8 * 4 + index / 7, index % 7, false),
++            28 => KeyboardEvent::rotary_encoder(side as u8, Direction::Clockwise, false),
++            29 => KeyboardEvent::rotary_encoder(side as u8, Direction::CounterClockwise, false),
++            _ => return,
++        };
++        publish_event_async(event).await;
++        bits.fetch_and(!(1 << index), Relaxed);
++    }
++}
+--- a/rmk/src/split/driver.rs
++++ b/rmk/src/split/driver.rs
+@@ -6,7 +6,9 @@
+ use super::{PeripheralMatrixConfig, SplitMessage};
+ #[cfg(feature = "dfu_split")]
+ use crate::event::DfuCmdEvent;
+-use crate::event::{KeyboardEvent, KeyboardEventSource, SubscribableEvent, publish_event, publish_event_async};
++use crate::event::{KeyboardEvent, KeyboardEventSource, SubscribableEvent, publish_event};
++#[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver")))]
++use crate::event::publish_event_async;
+ 
+ #[derive(Debug, Clone, Copy)]
+ #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+@@ -183,28 +185,29 @@
+     /// Process a single message from the peripheral.
+     async fn process_peripheral_message(&self, split_message: SplitMessage) {
+         match split_message {
+-            SplitMessage::Key(e) => match e.source {
+-                KeyboardEventSource::Key(key_pos) => {
+-                    // Verify the row/col
+-                    if key_pos.row >= self.matrix_config.rows || key_pos.col >= self.matrix_config.cols {
+-                        error!("Invalid peripheral row/col: {} {}", key_pos.row, key_pos.col);
+-                        return;
+-                    }
+-                    #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++            SplitMessage::Key(e) => {
++                let input = match e.source {
++                    KeyboardEventSource::Key(p) => {
++                        if p.row >= self.matrix_config.rows || p.col >= self.matrix_config.cols {
++                            error!("Invalid peripheral row/col: {} {}", p.row, p.col);
++                            return;
++                        }
++                        KeyboardEvent::key(
++                            p.row + self.matrix_config.row_offset,
++                            p.col + self.matrix_config.col_offset,
++                            e.pressed,
++                        )
++                    }
++                    _ => e,
++                };
++                #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                if crate::cornix_commissioning::held::forward(self.id, input).await {
+                     crate::cornix_commissioning::status::input(self.id);
+-                    publish_event_async(KeyboardEvent::key(
+-                        key_pos.row + self.matrix_config.row_offset,
+-                        key_pos.col + self.matrix_config.col_offset,
+-                        e.pressed,
+-                    ))
+-                    .await;
+-                }
+-                _ => {
+-                    #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+-                    crate::cornix_commissioning::status::input(self.id);
+-                    publish_event_async(e).await
+-                }
+-            },
++                    crate::sleep::report_activity();
++                }
++                #[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver")))]
++                publish_event_async(input).await;
++            }
+             // Non-key events are drop-on-full to keep the split read loop responsive.
+             SplitMessage::Pointing(e) => publish_event(e),
+             SplitMessage::BatteryStatus(state) => crate::state::set_peripheral_battery(self.id, state.0),
+--- a/rmk/src/split/ble/central.rs
++++ b/rmk/src/split/ble/central.rs
+@@ -351,6 +351,10 @@
+                 }
+                 set_peripheral_connected(id, false);
+                 drop(conn);
++                // This session alone owns the side until cleanup finishes. A dropped
++                // manager cannot skip a release or race a replacement session.
++                #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                crate::cornix_commissioning::held::release(id).await;
+                 #[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver")))]
+                 Timer::after_millis(500).await;
+                 ended.send(id).await;
+@@ -819,6 +823,7 @@
+         if matches!(message, SplitMessage::Key(_) | SplitMessage::Pointing(_)) {
+             #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+             bench::RX.fetch_add(1, BENCH_ORDER);
++            #[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver")))]
+             report_activity();
+         }
+ 
+--- a/rmk/src/storage/mod.rs
++++ b/rmk/src/storage/mod.rs
+@@ -303,6 +303,12 @@
+             REPLY.signal((id, Ok(None)))
+         }
+     }
++}
++
++#[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++pub(crate) async fn store_user_data_checked(slot: u8, bytes: &[u8]) -> Result<(), ()> {
++    let data = heapless::Vec::from_slice(bytes).map_err(|_| ())?;
++    store(StorageItem::UserData { slot, data }).await.map(|_| ())
+ }
+ 
+ #[cfg(test)]
+--- a/rmk/src/cornix_idle.rs
++++ b/rmk/src/cornix_idle.rs
+@@ -39,7 +39,7 @@
+         return 0;
+     }
+     let record = [b'S', 1, m, !m];
+-    if crate::storage::store_user_data(SLOT, &record).await.is_err()
++    if crate::storage::store_user_data_checked(SLOT, &record).await.is_err()
+         || crate::storage::read_user_data(SLOT).await.as_deref() != Some(record.as_slice())
+     {
+         return 2;

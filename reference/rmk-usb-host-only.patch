@@ -1,0 +1,58 @@
+--- a/rmk/Cargo.toml
++++ b/rmk/Cargo.toml
+@@ -292,6 +292,9 @@
+ ## Requires controller support; nRF SDC needs its `central` and `peripheral` features.
+ ext_adv = ["_ble", "trouble-host?/per-connection-address", "rmk-macro/ext_adv", "rmk-types/_ext_adv"]
+ 
++## Keep BLE for split links; do not advertise host-facing Bluetooth HID.
++split_usb_receiver = ["split", "_ble"]
++
+ [dependencies]
+ rmk-macro = { version = "=0.8.0", path = "../rmk-macro" }
+ rmk-types = { version = "=0.4.0", path = "../rmk-types" }
+--- a/rmk/src/ble/mod.rs
++++ b/rmk/src/ble/mod.rs
+@@ -238,14 +238,35 @@
+ 
+         let mut resources = HostResources::new();
+         let stack = build_ble_stack(controller, &mut resources, self.address);
+-        let keyboard = pin!(run_ble_keyboard(
+-            &stack,
+-            self.address,
+-            &self.device_config,
+-            &self.battery_config,
+-            #[cfg(feature = "host")]
+-            self.host_service,
+-        ));
++        let keyboard = pin!(async {
++            #[cfg(feature = "split")]
++            if cfg!(feature = "split_usb_receiver") {
++                // Keep the controller runner and split scan callbacks, not the
++                // host HID advertiser, its profile state, or its idle timer.
++                let handler = crate::split::ble::central::ScanHandler;
++                let discard_unused_host_actions = async {
++                    loop {
++                        // Old direct-mode Vial bindings can still send these.
++                        let _ = BLE_PROFILE_CHANNEL.receive().await;
++                    }
++                };
++                embassy_futures::join::join(
++                    ble_task(stack.runner(), &handler),
++                    discard_unused_host_actions,
++                )
++                .await;
++                unreachable!("BLE runner must run forever");
++            }
++            run_ble_keyboard(
++                &stack,
++                self.address,
++                &self.device_config,
++                &self.battery_config,
++                #[cfg(feature = "host")]
++                self.host_service,
++            )
++            .await
++        });
+ 
+         #[cfg(not(feature = "split"))]
+         {

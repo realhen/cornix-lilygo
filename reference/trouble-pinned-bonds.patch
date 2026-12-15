@@ -1,0 +1,256 @@
+--- a/host/src/lib.rs
++++ b/host/src/lib.rs
+@@ -1066,6 +1066,13 @@
+     }
+ 
+     #[cfg(feature = "security")]
++    /// Lock this stack to authenticated, externally provisioned bonds before connecting.
++    /// No SMP traffic, fresh pairing, bond mutation or plaintext ACL data is permitted.
++    pub fn lock_provisioned_bonds(&self) {
++        self.host_state.connections.pinned_bonds.set(true);
++    }
++
++    #[cfg(feature = "security")]
+     /// Add bond information for a peer device.
+     ///
+     /// After bonds are added or removed (either directly or via pairing), the controller's
+@@ -1073,6 +1080,9 @@
+     /// connecting are all idle. Applications should ensure periodic idle windows to allow
+     /// resolving list updates to take effect.
+     pub fn add_bond_information(&self, bond_information: BondInformation) -> Result<(), Error> {
++        if self.host_state.connections.pinned_bonds.get() {
++            return Err(Error::InvalidState);
++        }
+         let identity = bond_information.identity;
+         let result = self
+             .host()
+@@ -1097,6 +1107,9 @@
+     /// connecting are all idle. Applications should ensure periodic idle windows to allow
+     /// resolving list updates to take effect.
+     pub fn remove_bond_information(&self, identity: Identity) -> Result<(), Error> {
++        if self.host_state.connections.pinned_bonds.get() {
++            return Err(Error::InvalidState);
++        }
+         let result = self
+             .host()
+             .connections()
+--- a/host/src/connection_manager.rs
++++ b/host/src/connection_manager.rs
+@@ -115,6 +115,8 @@
+     outbound: Channel<NoopRawMutex, (ConnHandle, Pdu<P::Packet>), { config::L2CAP_TX_QUEUE_SIZE }>,
+     #[cfg(feature = "security")]
+     pub(crate) security_manager: SecurityManager<'d>,
++    #[cfg(feature = "security")]
++    pub(crate) pinned_bonds: core::cell::Cell<bool>,
+ }
+ 
+ impl<P: PacketPool> Drop for ConnectionManager<'_, P> {
+@@ -145,6 +147,8 @@
+             outbound: Channel::new(),
+             #[cfg(feature = "security")]
+             security_manager: SecurityManager::new(bond_storage),
++            #[cfg(feature = "security")]
++            pinned_bonds: core::cell::Cell::new(false),
+         }
+     }
+ 
+@@ -814,6 +818,9 @@
+     pub(crate) fn request_security(&self, index: u8, user_initiated: bool) -> Result<(), Error> {
+         #[cfg(feature = "security")]
+         {
++            if self.pinned_bonds.get() {
++                return Err(Error::InvalidState);
++            }
+             let current_level = self.get_security_level(index)?;
+             if current_level != SecurityLevel::NoEncryption {
+                 return Ok(());
+@@ -1027,7 +1034,10 @@
+                 if let Some(identity) = identity {
+                     // Match EDIV/Rand against stored bonds to find the correct LTK.
+                     // During active legacy pairing (STK phase), the STK is stored with EDIV=0, Rand=0.
+-                    let bond = self.security_manager.get_peer_bond_information(&identity);
++                    let bond = self.security_manager.get_peer_bond_information(&identity).filter(|b| {
++                        !self.pinned_bonds.get() || (ediv == 0 && rand == [0; 8]
++                            && b.is_bonded && b.identity == identity && b.security_level.authenticated())
++                    });
+                     #[cfg(not(feature = "legacy-pairing"))]
+                     let ltk = bond.map(|b| b.ltk);
+                     #[cfg(feature = "legacy-pairing")]
+@@ -1533,6 +1543,11 @@
+             return Poll::Ready(Err(Error::Disconnected));
+         };
+ 
++        // Even a queued packet must not survive a downgrade or a reused controller handle.
++        #[cfg(feature = "security")]
++        if self.manager.pinned_bonds.get() && !storage.security_level.authenticated() {
++            return Poll::Ready(Err(Error::Disconnected));
++        }
+         if !matches!(storage.state, ConnectionState::Connecting | ConnectionState::Connected) {
+             Poll::Ready(Err(Error::Disconnected))
+         } else if storage.take_link_credits(packets) {
+--- a/host/src/host.rs
++++ b/host/src/host.rs
+@@ -770,6 +770,14 @@
+     pub(crate) fn handle_acl(&self, acl: AclPacket<'_>, event_handler: &dyn EventHandler) -> Result<(), Error> {
+         self.state.connections.received(acl.handle())?;
+         let handle = acl.handle();
++        // Gate every ACL fragment before reassembly, including notifications and
++        // control writes that could otherwise wait in the queue until encryption.
++        #[cfg(feature = "security")]
++        if self.state.connections.pinned_bonds.get() && !self.state.connections
++            .with_connected_handle(handle, |s| Ok(s.security_level.authenticated()))?
++        {
++            return Ok(());
++        }
+         let (header, pdu) = match acl.boundary_flag() {
+             AclPacketBoundary::FirstFlushable => {
+                 let (header, data) = L2capHeader::from_hci_bytes(acl.data())?;
+@@ -1079,6 +1087,10 @@
+                     .signal(handle, pdu.as_ref(), &self.state.connections)?;
+             }
+             L2CAP_CID_LE_U_SECURITY_MANAGER => {
++                #[cfg(feature = "security")]
++                if self.state.connections.pinned_bonds.get() {
++                    return Err(Error::InvalidState);
++                }
+                 self.state
+                     .connections
+                     .handle_security_channel(acl.handle(), pdu, event_handler)?;
+@@ -1721,7 +1733,7 @@
+                             let vendor = unwrap!(Vendor::from_hci_bytes_complete(event.data));
+                             event_handler.on_vendor(&vendor);
+                         }
+-                        EventKind::EncryptionChangeV1 | EventKind::EncryptionKeyRefreshComplete => {
++                        EventKind::EncryptionChangeV1 | EventKind::EncryptionChangeV2 | EventKind::EncryptionKeyRefreshComplete => {
+                             host.state.connections.handle_security_hci_event(event)?;
+                         }
+                         // Ignore
+--- a/host/src/security_manager/mod.rs
++++ b/host/src/security_manager/mod.rs
+@@ -11,7 +11,7 @@
+ use core::task::Poll;
+ 
+ use bt_hci::event::le::{LeEventKind, LeEventPacket, LeLongTermKeyRequest};
+-use bt_hci::event::{EncryptionChangeV1, EncryptionKeyRefreshComplete, EventKind, EventPacket};
++use bt_hci::event::{EncryptionChangeV1, EncryptionChangeV2, EncryptionKeyRefreshComplete, EventKind, EventPacket};
+ use bt_hci::param::{BdAddr, ConnHandle, EncryptionEnabledLevel, LeConnRole};
+ use bt_hci::FromHciBytes;
+ pub use crypto::{IdentityResolvingKey, LongTermKey};
+@@ -1030,7 +1030,15 @@
+         let encryption_event = match event.kind {
+             EventKind::EncryptionChangeV1 => {
+                 let e = EncryptionChangeV1::from_hci_bytes_complete(event.data)?;
+-                Some((e.handle, e.status, e.enabled != EncryptionEnabledLevel::Off))
++                Some((e.handle, e.status, e.enabled == EncryptionEnabledLevel::OnE0OrAesCcm))
++            }
++            // The host enables both event masks. Some controllers use V2 in
++            // preference to V1 and explicitly report the encryption key size.
++            EventKind::EncryptionChangeV2 => {
++                let e = EncryptionChangeV2::from_hci_bytes_complete(event.data)?;
++                let enabled = e.encryption_enabled == EncryptionEnabledLevel::OnE0OrAesCcm
++                    && (!connections.pinned_bonds.get() || e.encryption_key_size == 16);
++                Some((e.handle, e.status, enabled))
+             }
+             EventKind::EncryptionKeyRefreshComplete => {
+                 let e = EncryptionKeyRefreshComplete::from_hci_bytes_complete(event.data)?;
+@@ -1041,6 +1049,21 @@
+         };
+ 
+         if let Some((handle, status, encrypted)) = encryption_event {
++            if connections.pinned_bonds.get() {
++                let valid = connections.with_connected_handle(handle, |s| {
++                    // A refresh cannot establish the first authenticated session.
++                    let refresh = matches!(event.kind, EventKind::EncryptionKeyRefreshComplete);
++                    if !encrypted || status.to_result().is_err() || (refresh && !s.security_level.authenticated()) {
++                        s.security_level = SecurityLevel::NoEncryption;
++                        return Ok(false);
++                    }
++                    Ok(true)
++                });
++                if !matches!(valid, Ok(true)) {
++                    connections.request_handle_disconnect(handle, bt_hci::param::DisconnectReason::RemoteUserTerminatedConn);
++                    return Ok(());
++                }
++            }
+             match status.to_result() {
+                 Ok(()) => {
+                     trace!("[smp] Encryption event (encrypted={})", encrypted);
+@@ -1333,6 +1356,42 @@
+         )))
+     }
+ 
++    #[test]
++    fn pinned_bonds_are_independent_and_downgrade_disconnects_only_one() {
++        let mgr = setup_manager();
++        let mut links = std::vec::Vec::new();
++        for id in [1u8, 2] {
++            let peer = Address::random([id, 2, 3, 4, 5, 0xc6]);
++            unwrap!(mgr.security_manager.add_bond_information(BondInformation::new(
++                peer.into(), LongTermKey::new(id.into()), SecurityLevel::EncryptedAuthenticated, true,
++            )));
++            unwrap!(mgr.connect(ConnHandle::new(id.into()), peer, LeConnRole::Central, ConnParams::new()));
++            let Poll::Ready(conn) = mgr.poll_accept(LeConnRole::Central, &[peer], None) else { panic!() };
++            assert!(conn.is_bonded_peer());
++            assert_eq!(conn.peer_identity(), peer.into());
++            assert_eq!(conn.security_level(), Ok(SecurityLevel::NoEncryption));
++            links.push(conn);
++        }
++        mgr.pinned_bonds.set(true);
++        assert!(links[0].request_security().is_err());
++        let event = |kind, data: &[u8]| {
++            unwrap!(mgr.handle_security_hci_event(EventPacket { kind, data }));
++        };
++        event(EventKind::EncryptionChangeV2, &[0, 2, 0, 1, 16]);
++        event(EventKind::EncryptionChangeV1, &[0, 1, 0, 1]);
++        for conn in &links {
++            assert_eq!(conn.security_level(), Ok(SecurityLevel::EncryptedAuthenticated));
++        }
++        event(EventKind::EncryptionKeyRefreshComplete, &[0, 1, 0]);
++        assert!(links[0].is_connected());
++        event(EventKind::EncryptionChangeV2, &[0, 2, 0, 1, 7]);
++        assert!(!links[1].is_connected());
++        assert!(links[0].is_connected());
++        event(EventKind::EncryptionChangeV1, &[0, 1, 0, 0]);
++        assert!(!links[0].is_connected());
++        assert_eq!(mgr.security_manager.get_bond_information().len(), 2);
++    }
++
+     fn test_inner(peer_address: Address) -> Inner {
+         let secret_key = crypto::SecretKey::new();
+         let public_key = secret_key.public_key();
+--- a/host/src/security_manager/crypto.rs
++++ b/host/src/security_manager/crypto.rs
+@@ -24,7 +24,7 @@
+ 
+ /// LE Secure Connections Long Term Key.
+ #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++#[derive(Clone, Copy, Eq, PartialEq)]
+ #[must_use]
+ #[repr(transparent)]
+ pub struct LongTermKey(pub u128);
+@@ -63,16 +63,22 @@
+     }
+ }
+ 
++impl core::fmt::Debug for LongTermKey {
++    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
++        f.write_str("[redacted]")
++    }
++}
++
+ impl core::fmt::Display for LongTermKey {
+     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+-        write!(f, "{:016x}", self.0)
++        f.write_str("[redacted]")
+     }
+ }
+ 
+ #[cfg(feature = "defmt")]
+ impl defmt::Format for LongTermKey {
+     fn format(&self, fmt: defmt::Formatter) {
+-        defmt::write!(fmt, "{:016x}", self.0)
++        defmt::write!(fmt, "[redacted]")
+     }
+ }
+ 

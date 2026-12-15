@@ -1,0 +1,26 @@
+# Never publish generated firmware, flash reads, identities or key material.
+.upstream/
+.tooling/
+.pio/
+target/
+dist/
+private/
+bench-backups/
+firmware/receiver/keyboard.toml
+*.key
+*.pem
+*.private
+*.vil
+*.uf2
+*.bin
+*.hex
+*.elf
+*.zip
+*.tar.gz
+release.json
+*.secret
+*.env
+__pycache__/
+*.pyc
+.venv/
+.DS_Store

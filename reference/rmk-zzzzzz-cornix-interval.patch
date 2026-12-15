@@ -1,0 +1,38 @@
+--- a/rmk/src/split/ble/central.rs
++++ b/rmk/src/split/ble/central.rs
+@@ -217,7 +217,7 @@
+             continue;
+         }
+         let config = ConnectConfig {
+-            connect_params: default_split_conn_params(),
++            connect_params: cornix_link_params(),
+             scan_config: ScanConfig {
+                 filter_accept_list: &targets,
+                 ..scan_config(SPLIT_CENTRAL_SCAN_WINDOW)
+@@ -375,6 +375,17 @@
+     }
+ }
+ 
++/// ESP32-S3 accepts 6 units at creation but rejects updating to <= 10 units
++/// with two connections. Keep 7.5 ms opportunities through sleep. A quiet
++/// nRF can skip up to 99 events (750 ms including the next attended event).
++/// The configurable keyboard sleep state still goes to both halves and the TFT.
++fn cornix_link_params() -> RequestedConnParams {
++    RequestedConnParams {
++        max_latency: 99,
++        ..default_split_conn_params()
++    }
++}
++
+ /// Connection parameters for the central <-> peripheral connection while the central sleeps.
+ fn sleep_split_conn_params() -> RequestedConnParams {
+     if crate::state::active_transport().is_some() {
+@@ -588,7 +599,7 @@
+     let mut t = Tracker::EMPTY;
+     loop {
+         let sleeping = crate::state::current_sleep_state();
+-        let requested = if sleeping { sleep_split_conn_params() } else { default_split_conn_params() };
++        let requested = cornix_link_params();
+         let target = units(requested.min_connection_interval, requested.max_latency, requested.supervision_timeout);
+         let actual = conn.params();
+         let actual = units(actual.conn_interval, actual.peripheral_latency, actual.supervision_timeout);

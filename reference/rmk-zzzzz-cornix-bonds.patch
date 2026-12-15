@@ -1,0 +1,340 @@
+--- a/rmk/src/split/ble/mod.rs
++++ b/rmk/src/split/ble/mod.rs
+@@ -1,5 +1,7 @@
+ pub mod central;
+ pub mod peripheral;
++#[cfg(feature = "cornix_provisioned")]
++pub(super) mod security;
+ 
+ use postcard::experimental::max_size::MaxSize;
+ use trouble_host::types::gatt_traits::AsGatt;
+--- a/rmk/src/split/ble/peripheral.rs
++++ b/rmk/src/split/ble/peripheral.rs
+@@ -27,7 +27,7 @@
+     #[characteristic(uuid = "0e6313e3-bd0b-45c2-8d2e-37a2e8128bc3", read, notify, indicate)]
+     pub(crate) message_to_central: GattSplitMessage,
+ 
+-    #[characteristic(uuid = "4b3514fb-cae4-4d38-a097-3a2a3d1c3b9c", write_without_response, read, notify)]
++    #[characteristic(uuid = "4b3514fb-cae4-4d38-a097-3a2a3d1c3b9c", write, write_without_response, read, notify)]
+     pub(crate) message_to_peripheral: GattSplitMessage,
+ 
+     #[cfg(feature = "custom_message")]
+@@ -69,7 +69,19 @@
+ impl<'stack, 'server, 'c, P: PacketPool> SplitReader for BleSplitPeripheralDriver<'stack, 'server, 'c, P> {
+     async fn read(&mut self) -> Result<SplitMessage, SplitDriverError> {
+         let message = loop {
+-            match self.conn.next().await {
++            let event = self.conn.next().await;
++            #[cfg(feature = "cornix_provisioned")]
++            if !super::security::authorized(self.conn.raw())
++                || matches!(&event, GattConnectionEvent::BondLost | GattConnectionEvent::PairingFailed(_)
++                    | GattConnectionEvent::PairingComplete { .. } | GattConnectionEvent::PassKeyDisplay(_)
++                    | GattConnectionEvent::PassKeyConfirm(_) | GattConnectionEvent::PassKeyInput
++                    | GattConnectionEvent::OobRequest)
++            {
++                self.conn.raw().disconnect();
++                update_status(|c| *c = ConnectionStatus::new());
++                return Err(SplitDriverError::Disconnected);
++            }
++            match event {
+                 GattConnectionEvent::Disconnected { reason } => {
+                     error!("Disconnected from central: {:?}", reason);
+                     update_status(|c| *c = ConnectionStatus::new());
+@@ -83,16 +95,22 @@
+                         GattEvent::Write(event) => {
+                             // Write to peripheral
+                             if event.handle() == self.message_to_peripheral.handle {
+-                                let parsed = event.with_data(|_, data| {
+-                                    trace!("Got message from central: {:?}", data);
+-                                    postcard::from_bytes::<SplitMessage>(data)
+-                                });
++                                let parsed = event.with_data(|_, data| postcard::from_bytes::<SplitMessage>(data));
++                                // read() races the input subscribers. Queue the ATT response
++                                // synchronously before yielding, so a key can't cancel it.
++                                // A full queue must fail setup instead of claiming success.
++                                let response = if parsed.is_ok() {
++                                    gatt_event.accept()
++                                } else {
++                                    gatt_event.reject(AttErrorCode::VALUE_NOT_ALLOWED)
++                                };
++                                if response.and_then(|reply| reply.try_send()).is_err() {
++                                    self.conn.raw().disconnect();
++                                    return Err(SplitDriverError::Disconnected);
++                                }
+                                 match parsed {
+-                                    Ok(message) => {
+-                                        trace!("Message from central: {:?}", message);
+-                                        break message;
+-                                    }
+-                                    Err(e) => error!("Postcard deserialize split message error: {}", e),
++                                    Ok(message) => break message,
++                                    Err(_) => continue,
+                                 }
+                             } else if cfg!(feature = "custom_message") && {
+                                 #[cfg(feature = "custom_message")]
+@@ -162,8 +180,12 @@
+ 
+ impl<'stack, 'server, 'c, P: PacketPool> SplitWriter for BleSplitPeripheralDriver<'stack, 'server, 'c, P> {
+     async fn write(&mut self, message: &SplitMessage) -> Result<usize, SplitDriverError> {
++        #[cfg(feature = "cornix_provisioned")]
++        if !super::security::authorized(self.conn.raw()) {
++            self.conn.raw().disconnect();
++            return Err(SplitDriverError::Disconnected);
++        }
+         let gatt_msg = GattSplitMessage::try_from(message)?;
+-        debug!("Writing split message to central: {:?}", message);
+         self.message_to_central
+             .notify(self.conn, &gatt_msg, true)
+             .await
+@@ -208,6 +230,11 @@
+ ) {
+     publish_event(CentralConnectedEvent { connected: false });
+ 
++    #[cfg(feature = "cornix_provisioned")]
++    if !super::security::install_half(stack, id) {
++        error!("Cornix bond missing or invalid, radio disabled");
++        core::future::pending::<()>().await;
++    }
+     let mut peripheral = stack.peripheral();
+     let runner = stack.runner();
+ 
+@@ -236,7 +263,7 @@
+             match split_peripheral_advertise(id, central_addr, &mut peripheral, &server, directed_window).await {
+                 Ok(conn) => {
+                     #[cfg(feature = "cornix_provisioned")]
+-                    if conn.raw().peer_address() != Address::random(crate::cornix_commissioning::RECEIVER) {
++                    if !super::security::secure_peripheral(conn.raw()).await {
+                         conn.raw().disconnect();
+                         drop(conn);
+                         Timer::after_millis(500).await;
+--- /dev/null
++++ b/rmk/src/split/ble/security.rs
+@@ -0,0 +1,228 @@
++//! Cornix-only link security. The persistent BLE bonds are provisioned over
++//! the trusted firmware installation path. SMP pairing is never permitted.
++//! See scripts/personalize_cornix.py for the matching post-link format.
++use embassy_time::{Duration, with_timeout};
++use trouble_host::prelude::*;
++
++use crate::cornix_commissioning::{HALVES, RECEIVER};
++
++#[repr(C, align(4))]
++struct Slot {
++    marker: [u8; 16],
++    record: [u8; 36],
++}
++
++#[cfg(feature = "split_usb_receiver")]
++static RECEIVER_SLOTS: [Slot; 2] = [
++    Slot {
++        marker: *b"CNX-LTK-RX0-V01!",
++        record: [0; 36],
++    },
++    Slot {
++        marker: *b"CNX-LTK-RX1-V01!",
++        record: [0; 36],
++    },
++];
++
++#[cfg(not(feature = "split_usb_receiver"))]
++static HALF_SLOT: Slot = Slot {
++    marker: *b"CNX-LTK-NRF-V01!",
++    record: [0; 36],
++};
++
++struct Provisioned {
++    epoch: [u8; 16],
++    key: LongTermKey,
++}
++
++impl Slot {
++    fn read(&self, id: usize) -> Option<Provisioned> {
++        // SAFETY: a valid, aligned byte array in the application image. These
++        // bytes are patched offline, so a compile-time constant fold is wrong.
++        let record = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(self.record)) };
++        if id >= HALVES.len() || record[..4] != [b'C', b'3', b'X', id as u8] {
++            return None;
++        }
++        let epoch: [u8; 16] = record[4..20].try_into().ok()?;
++        let key: [u8; 16] = record[20..36].try_into().ok()?;
++        if epoch == [0; 16] || key == [0; 16] || key == [0xff; 16] || key == epoch {
++            return None;
++        }
++        Some(Provisioned {
++            epoch,
++            key: LongTermKey::from_le_bytes(key),
++        })
++    }
++}
++
++fn bond(peer: [u8; 6], key: LongTermKey) -> BondInformation {
++    // Authenticated here means the peer must possess the full offline LTK.
++    // No claim of an over-the-air passkey, ECDH or SMP OOB exchange.
++    BondInformation::new(
++        Address::random(peer).into(),
++        key,
++        SecurityLevel::EncryptedAuthenticated,
++        true,
++    )
++}
++
++#[cfg(feature = "split_usb_receiver")]
++pub(super) fn install_receiver<C: Controller, P: PacketPool>(stack: &Stack<'_, C, P>) -> u8 {
++    let (Some(left), Some(right)) = (RECEIVER_SLOTS[0].read(0), RECEIVER_SLOTS[1].read(1)) else {
++        return 0;
++    };
++    if left.key == right.key
++        || left.epoch == right.epoch
++        || !stack.with_bond_information(|b| b.is_empty())
++    {
++        return 0;
++    }
++    for (id, key) in [left.key, right.key].into_iter().enumerate() {
++        if stack.add_bond_information(bond(HALVES[id], key)).is_err() {
++            return 0;
++        }
++    }
++    stack.lock_provisioned_bonds();
++    if stack.with_bond_information(|b| b.len() == 2) {
++        3
++    } else {
++        0
++    }
++}
++
++pub(super) fn install_half<C: Controller, P: PacketPool>(
++    stack: &Stack<'_, C, P>,
++    id: usize,
++) -> bool {
++    #[cfg(feature = "split_usb_receiver")]
++    {
++        let _ = (stack, id);
++        false
++    }
++    #[cfg(not(feature = "split_usb_receiver"))]
++    {
++        let Some(record) = HALF_SLOT.read(id) else {
++            return false;
++        };
++        if !stack.with_bond_information(|b| b.is_empty())
++            || stack
++                .add_bond_information(bond(RECEIVER, record.key))
++                .is_err()
++        {
++            return false;
++        }
++        stack.lock_provisioned_bonds();
++        true
++    }
++}
++
++pub(super) fn authorized<P: PacketPool>(conn: &Connection<'_, P>) -> bool {
++    matches!(
++        conn.security_level(),
++        Ok(SecurityLevel::EncryptedAuthenticated)
++    ) && conn.is_bonded_peer()
++}
++
++async fn proof<P: PacketPool>(conn: &Connection<'_, P>, peer: Address) -> bool {
++    loop {
++        match conn.next().await {
++            ConnectionEvent::Encrypted {
++                security_level,
++                bond,
++            } => {
++                return security_level.authenticated()
++                    && authorized(conn)
++                    && bond.is_some_and(|b| {
++                        b.is_bonded
++                            && b.security_level.authenticated()
++                            && b.identity == peer.into()
++                            && b.identity == conn.peer_identity()
++                    });
++            }
++            ConnectionEvent::Disconnected { .. }
++            | ConnectionEvent::BondLost
++            | ConnectionEvent::PairingFailed(_)
++            | ConnectionEvent::PairingComplete { .. }
++            | ConnectionEvent::PassKeyDisplay(_)
++            | ConnectionEvent::PassKeyConfirm(_)
++            | ConnectionEvent::PassKeyInput
++            | ConnectionEvent::OobRequest => return false,
++            _ => {}
++        }
++    }
++}
++
++pub(super) async fn secure_peripheral<P: PacketPool>(conn: &Connection<'_, P>) -> bool {
++    let peer = Address::random(RECEIVER);
++    conn.peer_address() == peer
++        && conn.is_bonded_peer()
++        && matches!(
++            with_timeout(Duration::from_secs(5), proof(conn, peer)).await,
++            Ok(true)
++        )
++}
++
++// Keep versioned, independent enrollment receipts separate from legacy
++// PeerAddress entries and from the host BLE profile map. Epochs are random,
++// public identifiers, unrelated to LTK values. Rotation invalidates only its side.
++#[cfg(feature = "split_usb_receiver")]
++const RECEIPT: u8 = 0xe0;
++
++#[cfg(feature = "split_usb_receiver")]
++pub(super) async fn enrolled(id: usize) -> bool {
++    let Some(record) = RECEIVER_SLOTS.get(id).and_then(|s| s.read(id)) else {
++        return false;
++    };
++    crate::storage::read_user_data(RECEIPT + id as u8)
++        .await
++        .as_deref()
++        == Some(record.epoch.as_slice())
++}
++
++#[cfg(feature = "split_usb_receiver")]
++pub(super) async fn secure_central<C: Controller, P: PacketPool>(
++    stack: &Stack<'_, C, P>,
++    id: usize,
++    conn: &Connection<'_, P>,
++    already_enrolled: bool,
++) -> Result<(), u8> {
++    use crate::cornix_commissioning::seconds_left;
++    use crate::storage::{schema::StorageItem, store};
++    use bt_hci::cmd::le::LeEnableEncryption;
++
++    let record = RECEIVER_SLOTS.get(id).and_then(|s| s.read(id)).ok_or(1u8)?;
++    let peer = Address::random(HALVES[id]);
++    if conn.peer_address() != peer
++        || conn.peer_identity() != peer.into()
++        || !conn.is_bonded_peer()
++        || (!already_enrolled && seconds_left() == 0)
++    {
++        return Err(1);
++    }
++    // request_security() can start fresh SMP pairing after a missing bond.
++    // Issue precisely the controller's bonded encryption command instead.
++    let verified = with_timeout(Duration::from_secs(5), async {
++        let cmd = LeEnableEncryption::new(conn.handle(), [0; 8], 0, record.key.to_le_bytes());
++        stack.async_command(cmd).await.is_ok() && proof(conn, peer).await
++    })
++    .await;
++    if !matches!(verified, Ok(true)) || !authorized(conn) {
++        return Err(1);
++    }
++    if !already_enrolled {
++        if seconds_left() == 0 {
++            return Err(1);
++        }
++        let data = heapless::Vec::from_slice(&record.epoch).map_err(|_| 7u8)?;
++        store(StorageItem::UserData {
++            slot: RECEIPT + id as u8,
++            data,
++        })
++        .await
++        .map_err(|_| 7u8)?;
++        if !enrolled(id).await {
++            return Err(7);
++        }
++    }
++    if authorized(conn) { Ok(()) } else { Err(1) }
++}

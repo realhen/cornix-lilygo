@@ -1,0 +1,228 @@
+--- a/rmk/Cargo.toml
++++ b/rmk/Cargo.toml
+@@ -294,6 +294,7 @@
+ 
+ ## Keep BLE for split links; do not advertise host-facing Bluetooth HID.
+ split_usb_receiver = ["split", "_ble"]
++cornix_provisioned = ["split", "_ble"]
+ 
+ [dependencies]
+ rmk-macro = { version = "=0.8.0", path = "../rmk-macro" }
+--- a/rmk/src/lib.rs
++++ b/rmk/src/lib.rs
+@@ -150,6 +150,8 @@
+ pub mod host;
+ #[cfg(feature = "split")]
+ pub mod split;
++#[cfg(feature = "cornix_provisioned")]
++pub mod cornix_commissioning;
+ 
+ pub mod helper_macro;
+ pub mod layout_macro;
+--- a/rmk/src/split/peripheral.rs
++++ b/rmk/src/split/peripheral.rs
+@@ -52,7 +52,7 @@
+ >(
+     #[cfg(feature = "_ble")] id: usize,
+     #[cfg(feature = "_ble")] controller: C,
+-    #[cfg(feature = "_ble")] address: [u8; 6],
++    #[cfg(feature = "_ble")] _address: [u8; 6],
+     #[cfg(not(feature = "_ble"))] serial: S,
+ ) {
+     #[cfg(not(feature = "_ble"))]
+@@ -69,6 +69,10 @@
+         crate::ble_stack::rng::init(&controller).await;
+         // One central connection; ATT/SMP/signalling do not need dynamic L2CAP slots.
+         let mut resources: HostResources<DefaultPacketPool, 1, 0> = HostResources::new();
++        #[cfg(feature = "cornix_provisioned")]
++        let address = crate::cornix_commissioning::HALVES[id];
++        #[cfg(not(feature = "cornix_provisioned"))]
++        let address = _address;
+         let stack = trouble_host::new(controller, &mut resources)
+             .set_random_address(Address::random(address))
+             .build();
+--- a/rmk/src/split/ble/peripheral.rs
++++ b/rmk/src/split/ble/peripheral.rs
+@@ -212,6 +212,9 @@
+     let runner = stack.runner();
+ 
+     // First, read central address from storage
++    #[cfg(feature = "cornix_provisioned")]
++    let mut central_addr = Some(crate::cornix_commissioning::RECEIVER);
++    #[cfg(not(feature = "cornix_provisioned"))]
+     let mut central_addr = match crate::storage::read(crate::storage::schema::StorageKey::PeerAddress(0)).await {
+         Ok(Some(crate::storage::schema::StorageValue::PeerAddress(a))) if a.is_valid => Some(a.address),
+         _ => None,
+@@ -229,6 +232,13 @@
+             publish_event(SleepStateEvent::new(false));
+             match split_peripheral_advertise(id, central_addr, &mut peripheral, &server).await {
+                 Ok(conn) => {
++                    #[cfg(feature = "cornix_provisioned")]
++                    if conn.raw().peer_address() != Address::random(crate::cornix_commissioning::RECEIVER) {
++                        conn.raw().disconnect();
++                        drop(conn);
++                        Timer::after_millis(500).await;
++                        continue;
++                    }
+                     info!("Connected to the central");
+                     publish_event(CentralConnectedEvent { connected: true });
+                     let mut peripheral = SplitPeripheral::new(BleSplitPeripheralDriver::new(&server, &conn));
+@@ -265,6 +275,11 @@
+                     publish_event(SleepStateEvent::new(true));
+                     let mut sub = KeyboardEvent::subscriber();
+                     sub.clear();
++                    #[cfg(feature = "cornix_provisioned")]
++                    // Reconnect even if the USB receiver was moved while both
++                    // halves were idle. A local key skips the retry delay.
++                    let _ = embassy_time::with_timeout(Duration::from_secs(15), sub.next_message_pure()).await;
++                    #[cfg(not(feature = "cornix_provisioned"))]
+                     let _ = sub.next_message_pure().await;
+                     continue;
+                 }
+@@ -295,6 +310,7 @@
+     if let Some(addr) = central_addr {
+         let directed = Adv::Directed(Address::random(addr));
+         match advertise(peripheral, &server.server, directed, None, Duration::from_secs(10)).await {
++            #[cfg(not(feature = "cornix_provisioned"))]
+             Err(BleHostError::BleHost(Error::Timeout)) => warn!("[adv] Try update central_addr"),
+             result => return result,
+         }
+--- a/rmk/src/split/ble/central.rs
++++ b/rmk/src/split/ble/central.rs
+@@ -52,6 +52,11 @@
+     conns: &[Channel<NoopRawMutex, Connection<'a, DefaultPacketPool>, 1>; crate::NUM_SPLIT_PERIPHERALS],
+     ended: &Channel<NoopRawMutex, usize, { crate::NUM_SPLIT_PERIPHERALS }>,
+ ) {
++    #[cfg(all(feature = "split_usb_receiver", feature = "cornix_provisioned"))]
++    if cfg!(feature = "cornix_provisioned") {
++        run_provisioned_cornix(stack, conns, ended).await;
++        unreachable!("provisioned receiver runs forever");
++    }
+     // Load each peripheral's stored address first.
+     let mut peripheral_slots: [SlotState; crate::NUM_SPLIT_PERIPHERALS] = core::array::from_fn(|_| SlotState::NoAddr);
+     for (id, slot) in peripheral_slots.iter_mut().enumerate() {
+@@ -154,8 +159,83 @@
+                         store_unchecked(StorageItem::PeerAddress(PeerAddress::new(id, true, addr))).await;
+                     }
+                     _ => {}
++                }
++            }
++        }
++    }
++}
++
++#[cfg(all(feature = "split_usb_receiver", feature = "cornix_provisioned"))]
++async fn run_provisioned_cornix<'a, C: Controller + CentralCmds>(
++    stack: &'a Stack<'_, C, DefaultPacketPool>,
++    conns: &[Channel<NoopRawMutex, Connection<'a, DefaultPacketPool>, 1>; crate::NUM_SPLIT_PERIPHERALS],
++    ended: &Channel<NoopRawMutex, usize, { crate::NUM_SPLIT_PERIPHERALS }>,
++) {
++    use crate::cornix_commissioning::{HALVES, close, seconds_left};
++    let mut enrolled = [false; 2];
++    let mut linked = [false; 2];
++    for (id, addr) in HALVES.into_iter().enumerate() {
++        if let Ok(Some(StorageValue::PeerAddress(p))) = read(StorageKey::PeerAddress(id as u8)).await {
++            enrolled[id] = p.is_valid && p.address == addr;
++        }
++    }
++    let mut central = stack.central();
++    wait_for_stack_started().await;
++    loop {
++        while let Ok(id) = ended.try_receive() {
++            if let Some(link) = linked.get_mut(id) {
++                *link = false;
++            }
++        }
++        if enrolled.iter().all(|&yes| yes) {
++            close();
++        }
++        let open = seconds_left() != 0;
++        let targets: heapless::Vec<Address, 2> = HALVES
++            .iter()
++            .enumerate()
++            .filter(|(id, _)| !linked[*id] && (enrolled[*id] || open))
++            .map(|(_, addr)| Address::random(*addr))
++            .collect();
++        if targets.is_empty() {
++            let _ = with_timeout(Duration::from_millis(125), ended.ready_to_receive()).await;
++            continue;
++        }
++        let config = ConnectConfig {
++            connect_params: default_split_conn_params(),
++            scan_config: ScanConfig {
++                filter_accept_list: &targets,
++                ..scan_config(SPLIT_CENTRAL_SCAN_WINDOW)
++            },
++        };
++        // Use a short attempt so the button can unlock a missing side even
++        // when the other enrolled side is powered off.
++        match with_timeout(Duration::from_secs(2), connect(&mut central, &config)).await {
++            Ok(Ok(conn)) => {
++                let Some(id) = HALVES
++                    .iter()
++                    .position(|addr| Address::random(*addr) == conn.peer_address())
++                else {
++                    conn.disconnect();
++                    continue;
++                };
++                if linked[id] || (!enrolled[id] && seconds_left() == 0) {
++                    conn.disconnect();
++                    continue;
+                 }
++                if !enrolled[id] {
++                    let peer = StorageItem::PeerAddress(PeerAddress::new(id as u8, true, HALVES[id]));
++                    if crate::storage::store(peer).await.is_err() {
++                        conn.disconnect();
++                        Timer::after_millis(500).await;
++                        continue;
++                    }
++                    enrolled[id] = true;
++                }
++                linked[id] = true;
++                conns[id].send(conn).await;
+             }
++            _ => Timer::after_millis(250).await,
+         }
+     }
+ }
+--- /dev/null
++++ b/rmk/src/cornix_commissioning.rs
+@@ -0,0 +1,38 @@
++//! Physical enrollment for one provisioned Cornix set. BLE addresses are not secrets.
++pub const RECEIVER: [u8; 6] = @RECEIVER@;
++pub const HALVES: [[u8; 6]; 2] = [
++    @LEFT@,
++    @RIGHT@,
++];
++
++#[cfg(feature = "split_usb_receiver")]
++mod window {
++    use core::cell::Cell;
++    use embassy_sync::blocking_mutex::Mutex;
++    use embassy_time::{Duration, Instant};
++
++    static UNTIL: Mutex<crate::RawMutex, Cell<Option<Instant>>> = Mutex::new(Cell::new(None));
++
++    pub fn open() {
++        UNTIL.lock(|cell| cell.set(Some(Instant::now() + Duration::from_secs(30))));
++        crate::sleep::report_activity();
++    }
++
++    pub fn seconds_left() -> u8 {
++        UNTIL.lock(|cell| {
++            let now = Instant::now();
++            let millis = cell
++                .get()
++                .filter(|until| *until > now)
++                .map_or(0, |until| (until - now).as_millis());
++            millis.div_ceil(1000) as u8
++        })
++    }
++
++    pub(crate) fn close() {
++        UNTIL.lock(|cell| cell.set(None));
++    }
++}
++
++#[cfg(feature = "split_usb_receiver")]
++pub use window::*;

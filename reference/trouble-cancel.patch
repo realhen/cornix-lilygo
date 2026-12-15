@@ -1,0 +1,32 @@
+--- a/host/src/command.rs
++++ b/host/src/command.rs
+@@ -90,7 +90,12 @@
+     /// Signal that the controller accepted the cancel; the command stays busy until its completion event arrives.
+     pub fn cancel_accepted(&self, ctx: CTX) {
+         self.with_inner(|inner| {
+-            inner.state = State::Active(ctx);
++            // An ESP controller may deliver Connection Complete immediately
++            // after Command Complete, before the cancel future resumes.
++            // Never resurrect a command that has already completed.
++            if matches!(inner.state, State::Cancel(_)) {
++                inner.state = State::Active(ctx);
++            }
+         })
+     }
+ 
+@@ -132,6 +137,15 @@
+     use super::*;
+ 
+     #[test]
++    fn completion_before_cancel_ack_keeps_initiator_available() {
++        let state = CommandState::new();
++        state.cancel(false);
++        state.canceled();
++        state.cancel_accepted(false);
++        assert!(state.is_idle());
++    }
++
++    #[test]
+     fn an_accepted_cancel_stays_busy_until_its_completion() {
+         let state = CommandState::new();
+         let mut cx = Context::from_waker(Waker::noop());

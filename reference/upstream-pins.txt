@@ -1,0 +1,3 @@
+rmk rmk-rs/rmk 163ac6546601b50881d53d4320c748f5edee3eb0
+cornix-reference cffnpwr/cornix-prospector-rmk 7eacb66d0dad781d2123811110c5aa78e159b8bb
+lilygo-bsp Xinyuan-LilyGO/T-Dongle-S3 6fecd40f85932b16801742b4344a41e76c60a06b

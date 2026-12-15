@@ -1,0 +1,128 @@
+--- a/rmk/src/split/ble/central.rs
++++ b/rmk/src/split/ble/central.rs
+@@ -24,6 +24,7 @@
+ use crate::ble_stack::update_conn_params;
+ use crate::ble_stack::{CentralCmds, wait_for_stack_started};
+ use crate::event::{EventSubscriber, SleepStateEvent, SubscribableEvent};
++#[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating"))))]
+ use crate::sleep::report_activity;
+ use crate::split::driver::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
+ use crate::split::{PeripheralMatrixConfig, SPLIT_MESSAGE_MAX_SIZE, SplitMessage};
+@@ -217,7 +218,7 @@
+             continue;
+         }
+         let config = ConnectConfig {
+-            connect_params: cornix_link_params(),
++            connect_params: cornix_link_params(false),
+             scan_config: ScanConfig {
+                 filter_accept_list: &targets,
+                 ..scan_config(SPLIT_CENTRAL_SCAN_WINDOW)
+@@ -379,16 +380,21 @@
+     }
+ }
+ 
+-/// ESP32-S3 accepts 6 units at creation but rejects updating to <= 10 units
+-/// with two connections. Keep 7.5 ms opportunities through sleep. A quiet
+-/// nRF can skip up to 99 events (750 ms including the next attended event).
+-/// The configurable keyboard sleep state still goes to both halves and the TFT.
+-fn cornix_link_params() -> RequestedConnParams {
++/// The S3 controller rejects updates to <= 12.5 ms with two links.
++/// Use the factory host's first request (15 ms, 30 skips), then allow the
++/// stock 5.2 s quiet gap at a shorter 20 ms interval for first-key response.
++/// One BLE unit is 1.25 ms. All three timing fields are checked on each link.
++fn cornix_link_params(sleeping: bool) -> RequestedConnParams {
++    let (ms, skips, timeout) = if sleeping { (20, 259, 11) } else { (15, 30, 6) };
+     RequestedConnParams {
+-        max_latency: 99,
+-        ..default_split_conn_params()
+-    }
+-}
++        min_connection_interval: Duration::from_millis(ms),
++        max_connection_interval: Duration::from_millis(ms),
++        max_latency: skips,
++        supervision_timeout: Duration::from_secs(timeout),
++        ..Default::default()
++    }
++}
++
+ 
+ /// Connection parameters for the central <-> peripheral connection while the central sleeps.
+ fn sleep_split_conn_params() -> RequestedConnParams {
+@@ -597,13 +603,11 @@
+     }
+ 
+     let mut events = SleepStateEvent::subscriber();
+-    if !crate::state::current_sleep_state() {
+-        report_activity();
+-    }
++    // A reconnect alone is not input and must not restart the configured timer.
+     let mut t = Tracker::EMPTY;
+     loop {
+         let sleeping = crate::state::current_sleep_state();
+-        let requested = cornix_link_params();
++        let requested = cornix_link_params(sleeping);
+         let target = units(requested.min_connection_interval, requested.max_latency, requested.supervision_timeout);
+         let actual = conn.params();
+         let actual = units(actual.conn_interval, actual.peripheral_latency, actual.supervision_timeout);
+@@ -626,17 +630,37 @@
+                 }
+                 Either3::Third(_) => {}
+             }
+-            if sleeping != crate::state::current_sleep_state() || conn.params().conn_interval !=
+-                Duration::from_micros(u64::from(actual.interval) * 1250) {
++            let current = conn.params();
++            if sleeping != crate::state::current_sleep_state()
++                || units(current.conn_interval, current.peripheral_latency, current.supervision_timeout) != actual
++            {
+                 continue;
+             }
+         }
+         // Keep at most one submitted procedure per link while awaiting the
+         // controller. The key and USB tasks run independently during this wait.
++        done.reset();
+         t.begin();
+         bench::record_timing(id, t);
+         let result = match conn.update_connection_params(stack, &requested).await {
+-            Ok(()) => with_timeout(Duration::from_secs(6), done.wait()).await.unwrap_or(0xfd),
++            Ok(()) => {
++                // A controller can choose an update instant six attended events
++                // ahead. A quiet peer can take 6 * 5.2 s. Keep servicing USB and
++                // keys independently. Check the cache if an event goes missing.
++                let mut code = 0xfd;
++                let windows = if actual.interval == 16 && actual.latency == 259 { 6 } else { 1 };
++                for _ in 0..windows {
++                    if let Ok(status) = with_timeout(Duration::from_secs(6), done.wait()).await {
++                        code = status;
++                        break;
++                    }
++                    let current = conn.params();
++                    if units(current.conn_interval, current.peripheral_latency, current.supervision_timeout) != actual {
++                        break;
++                    }
++                }
++                code
++            }
+             Err(BleHostError::BleHost(Error::Hci(e))) => e.into(),
+             Err(BleHostError::BleHost(Error::Disconnected)) => return Ok(()),
+             Err(BleHostError::BleHost(_)) => 0xfe,
+--- a/rmk/src/cornix_commissioning.rs
++++ b/rmk/src/cornix_commissioning.rs
+@@ -109,7 +109,7 @@
+             links[id] = t;
+             cell.set(links);
+             // Keep the CNX1 bit set until the controller actually returns to active.
+-            if matches!((t.actual.interval, t.actual.latency), (16, 200) | (160, 20)) {
++            if matches!((t.actual.interval, t.actual.latency), (16, 259) | (16, 200) | (160, 20)) {
+                 IDLE.fetch_or(1 << id, Relaxed);
+             } else {
+                 IDLE.fetch_and(!(1 << id), Relaxed);
+--- a/rmk/src/cornix_idle.rs
++++ b/rmk/src/cornix_idle.rs
+@@ -64,6 +64,6 @@
+     out[8..10].copy_from_slice(&(left as u16).to_le_bytes());
+     out[10] = asleep as u8;
+     out[11..13].fill(255);
+-    out[13] = 1; // Fixed interval with independent peripheral latency.
++    out[13] = 2; // Balanced timing. The dashboard also understands the earlier fixed schedule.
+ }
+ 

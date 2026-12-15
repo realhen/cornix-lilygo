@@ -1,0 +1,30 @@
+# T-Dongle-S3 standard, not Plus or Dual.
+# Manufacturer reference: Xinyuan-LilyGO/T-Dongle-S3@6fecd40f85932b16801742b4344a41e76c60a06b
+# lib/TFT_eSPI/User_Setups/Setup209_LilyGo_T_Dongle_S3.h
+[display]
+controller = "ST7735"
+panel_variant = "GREENTAB160x80"
+native_width = 80
+native_height = 160
+landscape_width = 160
+landscape_height = 80
+color_order = "BGR"
+mosi_gpio = 3
+sck_gpio = 5
+cs_gpio = 4
+dc_gpio = 2
+reset_gpio = 1
+backlight_gpio = 38
+backlight_active_low = true
+spi_hz_vendor = 27000000
+
+# ESP32-S3 native USB, confirmed from RMK's S3 USB example.
+[usb]
+dp_gpio = 20
+dm_gpio = 19
+
+# LilyGO product manual.
+[controls]
+boot_button_gpio = 0
+rgb_data_gpio = 40
+rgb_clock_gpio = 39
