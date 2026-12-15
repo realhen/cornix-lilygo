@@ -1,0 +1,30 @@
+name: Three-device firmware simulation
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: simulator-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cornix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install firmware toolchains and simulator dependencies
+        run: bash tools/simulator/ci-setup.sh
+      - name: Build and validate both Cornix halves and the ESP32-S3 receiver
+        run: |
+          source "$RUNNER_TEMP/esp-env.sh"
+          bash tools/simulator/verify.sh

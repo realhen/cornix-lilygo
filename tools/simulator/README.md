@@ -11,7 +11,7 @@ python3 -m pip install -r tools/simulator/requirements.txt platformio 'esptool>=
 bash tools/simulator/verify.sh
 ```
 
-The command snapshots the current contents of Git-tracked files, including edits. Add new firmware files to Git before running it. It builds the PlatformIO bootloader, a simulation receiver and both half images. It installs the pinned emulator in a private temporary directory, runs each scenario with fresh virtual flash and removes the directory on exit. A failed build, timeout or failed assertion exits nonzero. The idle scenarios take several minutes of wall time. The GitHub Actions job uses the same entry point.
+The command snapshots the current contents of Git-tracked files, including edits. Add new firmware files to Git before running it. It builds the PlatformIO bootloader, a simulation receiver and both half images. It installs the pinned emulator in a private temporary directory, runs each scenario with fresh virtual flash and removes the directory on exit. A failed build, timeout or failed assertion exits nonzero. The idle scenarios take several minutes of wall time. The optional GitHub Actions template uses the same entry point.
 
 | Scenario | What must happen |
 | --- | --- |
@@ -37,6 +37,18 @@ python3 tools/simulator/run.py "$LAB" sleep
 For a cached build, pass `--archive /path/to/rmk.tar.gz --boot /path/to/bootloader.bin` to the builder or wrapper. These inputs go through the ordinary firmware digest checks. The installer accepts `--binary` and `--tools` for the corresponding Espressif release and source tarballs. Set `CARGO_NET_OFFLINE=true` only with populated caches.
 
 Under `$LAB/runs`, inspect the matching log and scenario directory. `arm.json` records each half's GPIO, ADC, authentication and ATT counts. `keys.json` holds the received HID bytes. USB readbacks include `status.json`, `held.json`, `asleep.json` and `awake.json` as applicable. Compare `panel.png` and `sleep.png` before accepting any intentional change to the reference pixel hashes. The changing countdown region is excluded. A successful run writes `result.txt`.
+
+## Enable automatic PR checks
+
+[simulator.yml](simulator.yml) is a workflow template. It is inactive in this directory. A maintainer with workflow write permission can add it to the repository with the following commands and submit the change for review.
+
+```sh
+mkdir -p .github/workflows
+cp tools/simulator/simulator.yml .github/workflows/simulator.yml
+git add .github/workflows/simulator.yml
+```
+
+The job runs on pull requests and manual dispatches with read-only contents access and no persisted checkout credentials. It installs tools on a disposable Ubuntu runner, calls the same local verification script and uploads no firmware, logs or identities. Check the first hosted run before making it a required check.
 
 ## Extend the test
 
