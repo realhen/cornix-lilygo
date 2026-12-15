@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-AEfYUC3wGLI73nIpinGnuPyQP/ITyHliVxBtZja2YZk='; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-yAKeWmflnWic3qJZzefuq4Xq6ujJez3h4fXZT2V9ebE='; base-uri 'none'; form-action 'none'; connect-src 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Firmware · ESP32 RMK Dongle</title>
 <style>
@@ -20,6 +20,10 @@ button{font-size:14px;font-weight:600}button:disabled{opacity:.45;cursor:default
 button:focus-visible,summary:focus-visible{outline:3px solid var(--warn)}
 label{display:block;margin:12px 0}#state{color:var(--mint);overflow-wrap:anywhere}#state.error,.warn{color:var(--warn)}
 progress{width:100%;accent-color:var(--mint)}small{font-size:13px;color:var(--muted)}[hidden]{display:none!important}
+#halves .row{border-top:1px solid var(--edge);margin-top:14px;padding-top:14px}
+#halves nav{margin:0;gap:8px}
+#halves output{display:block;margin-top:6px;font-size:14px}
+#halves output.warn{color:var(--warn)}
 </style>
 </head>
 <body><main>
@@ -51,15 +55,18 @@ progress{width:100%;accent-color:var(--mint)}small{font-size:13px;color:var(--mu
 <nav><button id="load">Choose backup</button><button id="restore" disabled>Restore firmware</button></nav>
 </details></section>
 <details id="halves" hidden><summary>Update Cornix halves</summary>
-<p>Optional for the display update. Install the receiver first. Each UF2 contains private keys for one side. Keep it off shared drives.</p>
-<ol><li>Download only the side you’re updating. Connect that half alone and double-tap its reset.</li>
-<li>Confirm the Cornix boot drive, then copy the matching UF2 to it. Wait for the drive to eject.</li>
-<li>Repeat for the other side. Reconnect the LilyGO normally and check versions on the dashboard.</li></ol>
-<nav><button id="left">Download left UF2</button><button id="right">Download right UF2</button></nav>
+<p>Keep the LilyGO connected. Plug in one half by USB and double-tap its reset button.</p>
+<p id="directHelp">Choose <strong>Flash</strong> for that side and select the <strong>cornix</strong> drive itself. Check the side before confirming. Wait for ejection, then repeat for the other half.</p>
+<div class="row"><strong>Left half</strong><nav><button class="main" id="flashLeft">Flash left</button><button id="left">Download left UF2</button></nav></div>
+<output id="leftResult" role="status"></output>
+<div class="row"><strong>Right half</strong><nav><button class="main" id="flashRight">Flash right</button><button id="right">Download right UF2</button></nav></div>
+<output id="rightResult" role="status"></output>
+<p><small>For drag and drop, download the matching UF2 and copy it onto the boot drive. Keep these files private. Each contains a pairing key.</small></p>
+<p><small>Reconnect the LilyGO normally and check both versions on the dashboard.</small></p>
 </details>
 <details><summary>Compatibility and privacy</summary>
 <p>Supports the standard PR #9 power build and recognized browser releases. Stock bridges, experimental profiles and other builds are unsupported. The first migration reserves a private identity sector and battery log. Later releases replace only the app.</p>
 <p>Use a trusted computer. This page handles your keys in memory. It bundles the release and serial driver locally and does not upload device data. Backups are encrypted. The board’s flash and exported half files remain readable.</p>
 </details>
 <input type="file" id="file" accept=".lgobak" hidden>
-</main><script src="./installer.js" integrity="sha256-AEfYUC3wGLI73nIpinGnuPyQP/ITyHliVxBtZja2YZk="></script></body></html>
+</main><script src="./installer.js" integrity="sha256-yAKeWmflnWic3qJZzefuq4Xq6ujJez3h4fXZT2V9ebE="></script></body></html>

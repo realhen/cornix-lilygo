@@ -1,5 +1,6 @@
 import {SIZE,check,equal,verifyRelease,inspect,verifyBoard,updatePlan,rollbackPlan,apply,halfImage} from './core.mjs';
 import {seal,openBackup} from './backup.mjs';
+import {flashHalf} from './drive.mjs';
 import {connect} from './serial.mjs';
 import manifest from './release.json';
 import app from './app.img';
@@ -31,6 +32,7 @@ async function disconnect() {
   port=mac=state=flash=restoreFile=null;
   verified=false;
   $('pass').value=$('file').value=$('next').textContent='';
+  $('leftResult').textContent=$('rightResult').textContent='';
   $('restorePanel').open=$('halves').open=false;
   if(old) await old.close();
 }
@@ -145,12 +147,54 @@ async function install(restore) {
     flash=result;
     $('pass').value=$('next').textContent='';
     describe();
-    status('Verified. Download optional half updates below, or unplug for five seconds and reconnect normally without BOOT.');
+    status('Verified. Update either half below, or unplug for five seconds and reconnect normally without BOOT.');
   }
 }
 $('install').onclick=()=>task(()=>install(false));
 $('restore').onclick=()=>task(()=>install(true));
+function showDriveOptions() {
+  const enabled=typeof window.showDirectoryPicker==='function';
+  $('flashLeft').hidden=$('flashRight').hidden=!enabled;
+  if(!enabled)$('directHelp').textContent='This browser cannot write directly to a drive. Use the UF2 downloads below.';
+}
+showDriveOptions();
+
+async function writeHalf(name,side) {
+  const output=$(name+'Result');
+  function note(text,warn=false) {
+    output.textContent=text;
+    output.classList.toggle('warn',warn);
+  }
+  let selected=false;
+  try {
+    // Must run within the original click, before any async serial checks.
+    const dir=await window.showDirectoryPicker({mode:'readwrite',id:'cornix-half'});
+    selected=true;
+    note('Checking the drive and pairing record…');
+    const result=await flashHalf({
+      dir,release,id:state.id,side,
+      verifyReceiver:async()=>check(state.current && mac===await port.mac(),'Reconnect the updated receiver.'),
+      approve:drive=>confirm('Flash the '+name.toUpperCase()+' half with v'+release.version+' on “'+drive+'”? Confirm this is the mounted Cornix drive, not a backup folder.'),
+      started:()=>{writing=true;note('Writing firmware… Keep the half connected.');}
+    });
+    const messages={
+      verified:'Verified v'+release.version+' on this half. No write needed.',
+      cancelled:'Cancelled. No firmware was written.',
+      sent:'UF2 sent. Wait for ejection and check the version on the dashboard.',
+      uncertain:'The drive disconnected or the write failed. Check the dashboard version before retrying. If unchanged, use drag and drop.'
+    };
+    note(messages[result],result==='uncertain');
+  } catch(error) {
+    if(!selected && error.name==='AbortError')return note('Selection cancelled. No firmware was written.');
+    const message=error.name==='NotFoundError'?'Select the cornix drive containing INFO_UF2.TXT and CURRENT.UF2.':
+      error instanceof DOMException?'Cannot access this drive. Allow read and write access or use drag and drop.':error.message;
+    note(message,true);
+  } finally {
+    writing=false;
+  }
+}
 for (const [side,name] of ['left','right'].entries()) {
+  $(side?'flashRight':'flashLeft').onclick=()=>task(()=>writeHalf(name,side));
   $(name).onclick=()=>task(async()=>{
     check(state.current && mac===await port.mac(),'Reconnect the updated receiver.');
     if(confirm('Save the private '+name.toUpperCase()+' file? Copy it only to the '+name+' Cornix drive.'))

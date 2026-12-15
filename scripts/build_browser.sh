@@ -21,6 +21,7 @@ bash scripts/browser_targets.sh
 npm ci --prefix installer --ignore-scripts --no-audit --no-fund
 node installer/build.mjs
 node installer/serial_test.mjs
+node installer/drive_test.mjs
 node installer/test.mjs
 node installer/browser_test.mjs
 python3 scripts/pages.py --check

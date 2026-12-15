@@ -15,7 +15,7 @@ export function check(ok, message) {
   if (!ok) throw new Error(message);
 }
 
-function slot(bytes, marker) {
+export function slot(bytes, marker) {
   const tag = ascii(marker);
   let pos = -1;
   for (let i=bytes.indexOf(tag[0]);i!==-1;i=bytes.indexOf(tag[0],i+1)) {

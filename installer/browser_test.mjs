@@ -1,4 +1,5 @@
 // Exercise the published bundle first, then drive the same UI with a disposable flash.
+import {info,readback} from './drive_fixture.mjs';
 import {chromium} from 'playwright-core';
 import {createServer} from 'node:http';
 import {readFileSync as read} from 'node:fs';
@@ -70,6 +71,7 @@ try {
   pages['/update/installer.js']=result.outputFiles[0].contents;
   const hash=Buffer.from(await crypto.subtle.digest('SHA-256',pages['/update/installer.js'])).toString('base64');
   pages['/update/']=pages['/update/'].toString().replaceAll(/sha256-[A-Za-z0-9+/=]+/g,'sha256-'+hash);
+  if(legacy)await page.addInitScript(()=>{window.showDirectoryPicker=undefined;});
   await page.reload();
   await page.evaluate(flag=>window.legacy=flag,legacy);
   await page.evaluate(b=>window.fixture=b,Buffer.from(bytes).toString('base64'));
@@ -90,7 +92,81 @@ try {
   await page.waitForSelector('#halves');
   assert.deepEqual(await page.evaluate(()=>window.writes),legacy?[ID,32768,65536]:[65536]);
   await page.click('#halves summary');
-  for(const side of ['left','right'])assert((await download('#'+side)).suggestedFilename().includes(side));
+  const downloads=[];
+  for(const name of ['left','right']) {
+    const saved=await download('#'+name);
+    assert(saved.suggestedFilename().includes(name));
+    downloads.push(read(await saved.path()));
+  }
+  if(legacy){
+    assert(await page.isHidden('#flashLeft') && await page.isHidden('#flashRight'));
+    assert.match(await page.textContent('#directHelp'),/downloads below/);
+  } else {
+    // The picker is synthetic. All other directory, file and stream operations
+    // here use real Chromium handles on a disposable origin-private filesystem.
+    await page.evaluate(async info=>{
+      const root=await navigator.storage.getDirectory();
+      const dir=await root.getDirectoryHandle('cornix',{create:true});
+      window.putFile=async(name,bytes)=>{
+        const handle=await dir.getFileHandle(name,{create:true});
+        const stream=await handle.createWritable();
+        await stream.write(bytes);
+        await stream.close();
+      };
+      await window.putFile('INFO_UF2.TXT',info);
+      window.showDirectoryPicker=async opts=>{
+        if(!navigator.userActivation.isActive || opts.mode!=='readwrite')throw Error('Missing user gesture or permission');
+        return dir;
+      };
+    },info);
+    const choose=async side=>{
+      await page.click(side?'#flashRight':'#flashLeft');
+      await page.waitForFunction(()=>!document.querySelector('#flashLeft').disabled);
+    };
+    for(const [side,image] of downloads.entries()){
+      const result=side?'#rightResult':'#leftResult';
+      const current=readback(image);
+      current[32]^=1;
+      const mount=()=>page.evaluate(async data=>window.putFile('CURRENT.UF2',
+        Uint8Array.from(atob(data),x=>x.charCodeAt(0))),Buffer.from(current).toString('base64'));
+      await mount();
+      await choose(1-side);
+      assert.match(await page.textContent(side?'#leftResult':'#rightResult'),/Wrong half/);
+      await choose(side);
+      assert.match(await page.textContent(result),/UF2 sent/);
+      current[32]^=1;
+      await mount();
+      await choose(side);
+      assert.match(await page.textContent(result),/No write needed/);
+    }
+    const hashes=await page.evaluate(async()=>{
+      const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('cornix');
+      const files={};
+      for await(const [name,file] of dir.entries()){
+        if(['CURRENT.UF2','INFO_UF2.TXT'].includes(name))continue;
+        const data=await (await file.getFile()).arrayBuffer();
+        const hash=await crypto.subtle.digest('SHA-256',data);
+        files[name]=Array.from(new Uint8Array(hash));
+      }
+      return files;
+    });
+    assert.equal(Object.keys(hashes).length,2);
+    for(const [side,uf] of downloads.entries()){
+      const key=Object.keys(hashes).find(n=>n.startsWith(side?'R':'L'));
+      assert.deepEqual(hashes[key],Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',uf))));
+    }
+    const left=readback(downloads[0]);
+    await page.evaluate(async b=>window.putFile('CURRENT.UF2',Uint8Array.from(atob(b),v=>v.charCodeAt(0))),
+      Buffer.from(left).toString('base64'));
+    await choose(0);
+    for(const width of [390,1180]) {
+      await page.setViewportSize({width,height:920});
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    if(process.env.DRIVE_CAPTURE)await page.locator('#halves').screenshot({path:process.env.DRIVE_CAPTURE});
+    console.log('PASS Chromium file streams for both sides, matching downloads, readback and wrong-side rejection');
+  }
+
   await page.fill('#pass','test-backup-1234');
   await page.click('#restorePanel summary');
   await select('#load');

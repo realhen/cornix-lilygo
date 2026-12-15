@@ -16,7 +16,17 @@ Later visits identify the installed app by SHA-256. When an update is available,
 
 ## Halves
 
-Once the receiver is current, expand **Update Cornix halves** before unplugging the receiver. Save the side-specific UF2 files locally. These downloads contain pairing secrets. Avoid shared or cloud-synced folders. Update only matching standard Cornix LP nRF52840 boards with the expected application start at 0x1000 and verified bootloader backups. Connect one half at a time, double-tap its reset, identify the mounted drive, and copy the matching UF2. Wait for ejection and check the dashboard version after reconnection. A USB copy alone does not prove installation. Keep your previous UF2s for rollback. The browser does not back up or write the halves directly.
+Updating the halves is optional. Keep the current LilyGO connected to the installer in BOOT mode and expand **Update Cornix halves**. Use standard Cornix LP nRF52840 halves with the expected 0x1000 application start and a verified backup. Keep your earlier UF2s for rollback. The encrypted receiver backup covers the LilyGO only.
+
+1. Connect **one half** over USB and double-tap its reset button.
+2. Click **Flash left** or **Flash right** and select the root of the mounted **cornix** drive. Grant read and write access. Never select a folder containing backup copies.
+3. The installer checks the board information, UF2 block layout, side and pairing record against this receiver. It skips an image that already matches. Confirm the side to write. The installer compares a second read and rechecks the receiver before creating a fresh UF2 file.
+4. Wait for the half to eject. If the browser reports an interrupted write, the bootloader may already have restarted. Check the dashboard version before retrying. You can also double-tap reset again and repeat the drive check. A byte match reports **Verified** without writing.
+5. Repeat for the other side, then replug the LilyGO without BOOT and check both firmware versions and typing.
+
+**Drag-and-drop fallback** — If the browser cannot select or write to the removable drive, choose **Download left UF2** or **Download right UF2** and copy that file onto the matching drive. The downloads remain available even when the directory picker is unsupported. Do not bypass a side, pairing or board mismatch by copying a file manually. Treat UF2 files as private and avoid shared or cloud-synced folders.
+
+The direct path uses the File System Access API. The bootloader can eject during a write or while the browser closes its temporary file. A completed transfer alone does not confirm installation. The browser never retries a write automatically. It has no physical USB identity for a filesystem handle and cannot distinguish a matching copy of the boot files from the drive itself. Only select the live drive.
 
 ## Recovery
 
