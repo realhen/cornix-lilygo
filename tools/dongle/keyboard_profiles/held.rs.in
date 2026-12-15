@@ -1,0 +1,48 @@
+//! Per-link releases. Generated offsets match the receiver's RMK matrix.
+use crate::event::{Direction, KeyboardEvent, KeyboardEventSource, publish_event_async};
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+// (row offset, column offset, rows, columns, encoder id or 255)
+const HALVES: [(u8,u8,u8,u8,u8); 2] = @HALVES@;
+static DOWN: [[AtomicU32; 2]; 2] = [const { [const { AtomicU32::new(0) }; 2] }; 2];
+
+fn position(side: usize, input: KeyboardEvent) -> Option<u8> {
+    let &(r, c, rows, cols, encoder) = HALVES.get(side)?;
+    match input.source {
+        KeyboardEventSource::Key(p) if (r..r+rows).contains(&p.row) && (c..c+cols).contains(&p.col) =>
+            Some((p.row-r)*cols + p.col-c),
+        KeyboardEventSource::RotaryEncoder(e) if encoder != 255 && e.id == encoder => match e.direction {
+            Direction::Clockwise => Some(62),
+            Direction::CounterClockwise => Some(63),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub(crate) async fn forward(side: usize, input: KeyboardEvent) -> bool {
+    let Some(index) = position(side, input) else { return false };
+    let bits = &DOWN[side][usize::from(index / 32)];
+    let bit = 1u32 << (index % 32);
+    if (bits.load(Relaxed) & bit != 0) == input.pressed { return false; }
+    publish_event_async(input).await;
+    bits.fetch_xor(bit, Relaxed);
+    true
+}
+
+pub(crate) async fn release(side: usize) {
+    let Some(&(r,c,_,cols,encoder)) = HALVES.get(side) else { return };
+    for (word, bits) in DOWN[side].iter().enumerate() {
+        while bits.load(Relaxed) != 0 {
+            let shift = bits.load(Relaxed).trailing_zeros();
+            let index = word as u8 * 32 + shift as u8;
+            let event = match index {
+                62 => KeyboardEvent::rotary_encoder(encoder, Direction::Clockwise, false),
+                63 => KeyboardEvent::rotary_encoder(encoder, Direction::CounterClockwise, false),
+                _ => KeyboardEvent::key(r+index/cols, c+index%cols, false),
+            };
+            publish_event_async(event).await;
+            bits.fetch_and(!(1u32 << shift), Relaxed);
+        }
+    }
+}
