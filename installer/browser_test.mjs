@@ -2,12 +2,14 @@
 import {info,readback} from './drive_fixture.mjs';
 import {chromium} from 'playwright-core';
 import {createServer} from 'node:http';
-import {readFileSync as read} from 'node:fs';
+import {bundledImages} from './images.mjs';
+import {existsSync,readFileSync as read} from 'node:fs';
 import {build} from 'esbuild';
 import assert from 'node:assert/strict';
-import {identity,ID,SIZE} from './core.mjs';
+import {identity,ID,SIZE,APP,sha} from './core.mjs';
 
 const dir='docs/update/';
+const {manifest,image}=bundledImages(dir);
 const pages={'/':read('docs/index.html'),'/update/':read(dir+'index.html'),'/update/installer.js':read(dir+'installer.js')};
 const server=createServer((req,res)=>{
   if(!pages[req.url]){res.writeHead(404);res.end();return;}
@@ -30,6 +32,8 @@ try {
     await page.getByRole('link',{name:'Firmware'}).click();
     await page.waitForFunction(()=>document.querySelector('#state').textContent==='Ready to connect.');
     assert(await page.locator('#connect').isEnabled());
+    assert.equal(await page.textContent('#latest'),'v'+manifest.version);
+    assert.equal(await page.textContent('#halfVersion'),'v'+manifest.halfVersion);
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   }
   if(process.env.CAPTURE)await page.screenshot({path:process.env.CAPTURE});
@@ -43,12 +47,22 @@ try {
   bytes.set(identity(addresses,[0,1].map(i=>new Uint8Array([67,51,88,i,...crypto.getRandomValues(new Uint8Array(32))]))),ID);
   const legacy=!!process.env.SYNTHETIC_PR9;
   if(legacy)bytes.set(read(process.env.SYNTHETIC_PR9));
+  const prior='dist/browser/previous.app.bin';
+  const previous=!legacy && existsSync(prior) && read(prior);
+  if(previous) {
+    assert(manifest.known.includes(await sha(previous)));
+    assert.notEqual(await sha(previous),manifest.app.sha256);
+    bytes.fill(255,APP,APP+0x300000);
+    bytes.set(previous,APP);
+    for(const at of [0x9000,0xe80000,0xf00000])bytes.set(crypto.getRandomValues(new Uint8Array(4096)),at);
+  }
   const stub=`import {sha} from './core.mjs';
     import app from './app.img';
     import manifest from './release.json';
     export async function connect(){
       const data=Uint8Array.from(atob(window.fixture),x=>x.charCodeAt(0));
-      if(!window.legacy){
+      window.hashRegion=(start,length)=>sha(data.subarray(start,start+length));
+      if(!window.legacy && !window.previous){
       const modified=data.subarray(65536,65536+app.length);
       modified[200]^=4;modified[modified.length-33]^=4;
       modified.set(new Uint8Array(await crypto.subtle.digest('SHA-256',modified.slice(0,-32))),modified.length-32);
@@ -61,9 +75,11 @@ try {
   const result=await build({entryPoints:['installer/ui.mjs'],bundle:true,write:false,
     plugins:[{name:'fake',setup(b){
       b.onLoad({filter:/serial\.mjs$/},()=>({contents:stub,resolveDir:process.cwd()+'/installer'}));
+      b.onResolve({filter:/^\.\/(left|right)\.img$/},args=>({path:args.path.slice(2,-4),namespace:'published'}));
+      b.onLoad({filter:/.*/,namespace:'published'},args=>({contents:image(args.path),loader:'binary'}));
       b.onResolve({filter:/\.img$/},args=>{
         const name=args.path.slice(2,-4);
-        return {path:process.cwd()+'/'+dist+(['left','right'].includes(name)?'halves/cornix-'+name:'receiver/esp32-rmk-dongle.'+name)+'.bin'};
+        return {path:process.cwd()+'/'+dist+'receiver/esp32-rmk-dongle.'+name+'.bin'};
       });
       b.onResolve({filter:/release\.json$/},()=>({path:process.cwd()+'/'+dir+'manifest.json'}));
       b.onLoad({filter:/\.bin$/},args=>({contents:read(args.path),loader:'binary'}));
@@ -73,7 +89,8 @@ try {
   pages['/update/']=pages['/update/'].toString().replaceAll(/sha256-[A-Za-z0-9+/=]+/g,'sha256-'+hash);
   if(legacy)await page.addInitScript(()=>{window.showDirectoryPicker=undefined;});
   await page.reload();
-  await page.evaluate(flag=>window.legacy=flag,legacy);
+  await page.evaluate(flags=>Object.assign(window,flags),{legacy,previous:!!previous});
+  const hashRegion=(start,length)=>page.evaluate(([s,n])=>window.hashRegion(s,n),[start,length]);
   await page.evaluate(b=>window.fixture=b,Buffer.from(bytes).toString('base64'));
   await page.click('#connect');
   await page.waitForSelector('#backup');
@@ -88,14 +105,22 @@ try {
     await chooser.setFiles(file);
   };
   await select('#verify');
+  if(previous)assert.equal(await page.textContent('#mode'),'Update available');
   await page.click('#install');
   await page.waitForSelector('#halves');
   assert.deepEqual(await page.evaluate(()=>window.writes),legacy?[ID,32768,65536]:[65536]);
+  assert.equal(await hashRegion(APP,manifest.app.size),manifest.app.sha256);
+  assert.equal(await page.textContent('#mode'),'Up to date · v'+manifest.version);
+  if(previous) {
+    assert.equal(await hashRegion(0,APP),await sha(bytes.subarray(0,APP)));
+    const end=APP+0x300000;
+    assert.equal(await hashRegion(end,SIZE-end),await sha(bytes.subarray(end)));
+  }
   await page.click('#halves summary');
   const downloads=[];
   for(const name of ['left','right']) {
     const saved=await download('#'+name);
-    assert(saved.suggestedFilename().includes(name));
+    assert.equal(saved.suggestedFilename(),'cornix-'+name+'-v'+manifest.halfVersion+'.uf2');
     downloads.push(read(await saved.path()));
   }
   if(legacy){
@@ -173,6 +198,10 @@ try {
   await page.click('#restore');
   await page.waitForFunction(()=>document.querySelector('#state').textContent.startsWith('Firmware restored'));
   assert.deepEqual(await page.evaluate(()=>window.writes),legacy?[ID,32768,65536,65536,32768]:[65536,65536]);
+  if(previous) {
+    assert.equal(await hashRegion(APP,previous.length),await sha(previous));
+    console.log('PASS published app upgrade and rollback, identity, settings and history preserved');
+  }
   assert.deepEqual(errors,[]);
   console.log(legacy?"PR 9 migration":"Routine app update",'PASS simulated USB, encrypted download and reselect, update, both UF2 downloads and rollback');
 } finally {

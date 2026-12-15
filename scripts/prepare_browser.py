@@ -6,7 +6,12 @@ import tempfile
 import prepare
 
 ROOT = prepare.ROOT
-VERSION = (ROOT / "installer/VERSION").read_text().strip()
+
+
+def version_constant(filename):
+    version = list(map(int, (ROOT / 'installer' / filename).read_text().strip().split('.')))
+    assert len(version) == 3 and bytes(version) != bytes(3)
+    return f"pub const VERSION: [u8; 3] = [{','.join(map(str, version))}];\n"
 
 
 def configure():
@@ -18,10 +23,9 @@ def configure():
     module.write_text(lines[0]+''.join(lines[6:]))
     board = prepare.BOARD
     board.write_text(board.with_suffix('.toml.in').read_text().replace('@RECEIVER@', '[0,0,0,0,0,0]'))
-    version = list(map(int, VERSION.split('.')))
-    assert len(version) == 3 and bytes(version) != bytes(3)
     (src/'web_identity.rs').write_text((ROOT/'reference/web_identity.rs').read_text()
-        + 'pub const VERSION: [u8; 3] = [' + ','.join(map(str,version)) + '];\n')
+        + '#[cfg(feature = "split_usb_receiver")]\n' + version_constant('VERSION')
+        + '#[cfg(not(feature = "split_usb_receiver"))]\n' + version_constant('HALF_VERSION'))
     table = ROOT/'firmware/receiver/partitions.csv'
     assert 'identity,' not in table.read_text()
     table.write_text(table.read_text().replace('battery, data,',

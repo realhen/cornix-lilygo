@@ -1,6 +1,7 @@
 // Only public, unprovisioned images from a clean browser build may enter Pages.
 import {readFileSync as read,writeFileSync as write,mkdirSync,existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {bundledImages} from './images.mjs';
 import {build} from 'esbuild';
 import {check,espSize,sha} from './core.mjs';
 import {fileURLToPath} from 'node:url';
@@ -8,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 process.chdir(fileURLToPath(new URL('.',import.meta.url)));
 const pages='../docs/update', dist='../dist/secure-templates';
 const version=read('VERSION','utf8').trim();
+const halfVersion=read('HALF_VERSION','utf8').trim();
 const output='../dist/browser/v'+version;
 const files={
   app:read(dist+'/receiver/esp32-rmk-dongle.app.bin'),
@@ -15,10 +17,24 @@ const files={
   left:read(dist+'/halves/cornix-left.bin'),
   right:read(dist+'/halves/cornix-right.bin')
 };
+if(existsSync(pages+'/manifest.json')) {
+  const {manifest:prior,image}=bundledImages(pages);
+  // The first release used one version for all three devices.
+  if((prior.halfVersion??prior.version)===halfVersion) {
+    files.left=image('left');
+    files.right=image('right');
+    console.log('Reusing verified Cornix templates v'+halfVersion);
+  }
+  if(prior.version!==version) {
+    mkdirSync('../dist/browser',{recursive:true});
+    write('../dist/browser/previous.app.bin',image('app'));
+  }
+}
 for (const file of Object.values(files)) {
   check(!file.includes('/Users/') && !file.includes('/home/'),'Rebuild with path remapping');
 }
-check(/^\d+\.\d+\.\d+$/.test(version),'Invalid version');
+check([version,halfVersion].every(v=>/^\d+\.\d+\.\d+$/.test(v)),'Invalid version');
+check(files.app.includes('realhen') && files.app.includes('ESP32 RMK Dongle'),'Unexpected USB identity');
 check(await espSize(files.app)===files.app.length && files.app.includes('CNX-ID01') &&
   !files.app.includes("CNX-LTK-RX"),
   'Refusing embedded receiver credentials or non-browser app');
@@ -32,7 +48,7 @@ for (const side of [files.left,files.right]) {
   }
 }
 check(!files.left.equals(files.right),'Identical side templates');
-const manifest={version};
+const manifest={version,halfVersion};
 for(const [name,bytes] of Object.entries(files)) manifest[name]={size:bytes.length,sha256:await sha(bytes)};
 const versions=existsSync(pages+'/versions.json')?JSON.parse(read(pages+'/versions.json')):{};
 if(versions[version])check(versions[version]===manifest.app.sha256,'Bump VERSION before changing a published app.');

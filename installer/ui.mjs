@@ -61,7 +61,7 @@ function describe() {
     state?.legacy?'One-time migration':state?'Update available':'Recovery only';
   $('description').textContent=state?.legacy?
     'Preserves pairing and layout. Adds private identity storage and battery history. Save and verify a backup first.':
-    state?.current?'You can save a backup or prepare matching half updates below.':
+    state?.current?'If both halves already run v'+release.halfVersion+', no half update is needed.':
     state?'Only the receiver application will change. Save and verify a backup first.':
     'No installation is available. Recovery requires a valid backup from this same receiver.';
   $('install').textContent=state?.legacy?'Migrate and install':'Install update';
@@ -174,11 +174,11 @@ async function writeHalf(name,side) {
     const result=await flashHalf({
       dir,release,id:state.id,side,
       verifyReceiver:async()=>check(state.current && mac===await port.mac(),'Reconnect the updated receiver.'),
-      approve:drive=>confirm('Flash the '+name.toUpperCase()+' half with v'+release.version+' on “'+drive+'”? Confirm this is the mounted Cornix drive, not a backup folder.'),
+      approve:drive=>confirm('Flash the '+name.toUpperCase()+' half with v'+release.halfVersion+' on “'+drive+'”? Confirm this is the mounted Cornix drive, not a backup folder.'),
       started:()=>{writing=true;note('Writing firmware… Keep the half connected.');}
     });
     const messages={
-      verified:'Verified v'+release.version+' on this half. No write needed.',
+      verified:'Verified v'+release.halfVersion+' on this half. No write needed.',
       cancelled:'Cancelled. No firmware was written.',
       sent:'UF2 sent. Wait for ejection and check the version on the dashboard.',
       uncertain:'The drive disconnected or the write failed. Check the dashboard version before retrying. If unchanged, use drag and drop.'
@@ -198,7 +198,7 @@ for (const [side,name] of ['left','right'].entries()) {
   $(name).onclick=()=>task(async()=>{
     check(state.current && mac===await port.mac(),'Reconnect the updated receiver.');
     if(confirm('Save the private '+name.toUpperCase()+' file? Copy it only to the '+name+' Cornix drive.'))
-      save('cornix-'+name+'-v'+release.version+'.uf2',halfImage(release[name],state.id,side));
+      save('cornix-'+name+'-v'+release.halfVersion+'.uf2',halfImage(release[name],state.id,side));
   });
 }
 window.addEventListener('beforeunload',e=>{if(writing){e.preventDefault();e.returnValue=true;}});
@@ -212,6 +212,7 @@ task(async()=>{
     ['localhost','127.0.0.1'].includes(location.hostname),'Open the official installer or localhost.');
   release=await verifyRelease({app,table,left,right},manifest);
   release.known=manifest.known;
+  $('halfVersion').textContent='v'+release.halfVersion;
   $('latest').textContent='v'+manifest.version;
   if(navigator.serial)status('Ready to connect.');
   else status('Web Serial is unavailable. Use desktop Chrome or Edge with serial access enabled.',true);

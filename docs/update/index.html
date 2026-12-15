@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-yAKeWmflnWic3qJZzefuq4Xq6ujJez3h4fXZT2V9ebE='; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-UScQpBjF+RMUY28vnNvpcWJsjh/sRLzbeP9jIwb7Tb8='; base-uri 'none'; form-action 'none'; connect-src 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Firmware · ESP32 RMK Dongle</title>
 <style>
@@ -54,7 +54,7 @@ progress{width:100%;accent-color:var(--mint)}small{font-size:13px;color:var(--mu
 <p>Enter the original password above, then choose a backup from this device. Restoration replaces firmware and restores the previous partition layout. It leaves battery history and Vial settings in place.</p>
 <nav><button id="load">Choose backup</button><button id="restore" disabled>Restore firmware</button></nav>
 </details></section>
-<details id="halves" hidden><summary>Update Cornix halves</summary>
+<details id="halves" hidden><summary>Update Cornix halves · <span id="halfVersion"></span></summary>
 <p>Keep the LilyGO connected. Plug in one half by USB and double-tap its reset button.</p>
 <p id="directHelp">Choose <strong>Flash</strong> for that side and select the <strong>cornix</strong> drive itself. Check the side before confirming. Wait for ejection, then repeat for the other half.</p>
 <div class="row"><strong>Left half</strong><nav><button class="main" id="flashLeft">Flash left</button><button id="left">Download left UF2</button></nav></div>
@@ -69,4 +69,4 @@ progress{width:100%;accent-color:var(--mint)}small{font-size:13px;color:var(--mu
 <p>Use a trusted computer. This page handles your keys in memory. It bundles the release and serial driver locally and does not upload device data. Backups are encrypted. The board’s flash and exported half files remain readable.</p>
 </details>
 <input type="file" id="file" accept=".lgobak" hidden>
-</main><script src="./installer.js" integrity="sha256-yAKeWmflnWic3qJZzefuq4Xq6ujJez3h4fXZT2V9ebE="></script></body></html>
+</main><script src="./installer.js" integrity="sha256-UScQpBjF+RMUY28vnNvpcWJsjh/sRLzbeP9jIwb7Tb8="></script></body></html>

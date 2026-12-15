@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import {readFileSync as read} from 'node:fs';
+import {bundledImages} from './images.mjs';
 import {randomBytes} from 'node:crypto';
 import {apply,identity,halfImage,verifyRelease,inspect,updatePlan,rollbackPlan,APP,ID,TABLE,SIZE,sha} from './core.mjs';
 import {openBackup,seal} from './backup.mjs';
 
 const rx='dist/secure-templates/receiver/esp32-rmk-dongle.';
-const halves='dist/secure-templates/halves/cornix-';
 const bytes=p=>new Uint8Array(read(p));
-const manifest=JSON.parse(read('docs/update/manifest.json'));
+const {manifest,image}=bundledImages('docs/update');
+assert.equal(manifest.halfVersion,read('installer/HALF_VERSION','utf8').trim());
+assert.equal(manifest.version,read('installer/VERSION','utf8').trim());
 const release=await verifyRelease({app:bytes(rx+'app.bin'),table:bytes(rx+'table.bin'),
-  left:bytes(halves+'left.bin'),right:bytes(halves+'right.bin')},manifest);
+  left:new Uint8Array(image('left')),right:new Uint8Array(image('right'))},manifest);
 release.known=manifest.known;
 const mac='02:00:00:00:00:01';
 const password='disposable simulation';

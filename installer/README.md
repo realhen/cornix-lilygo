@@ -14,6 +14,8 @@
 
 Later visits identify the installed app by SHA-256. When an update is available, verify a fresh backup, then choose **Install update**. Only the app is replaced. The browser does not silently reset the board or grant itself USB permission.
 
+Receiver v1.0.1 changes the USB manufacturer to `realhen`. The product stays `ESP32 RMK Dongle`. If both Cornix halves already run v1.0.0, leave them on battery throughout the update. After a normal replug, check the dashboard for receiver v1.0.1 and both halves v1.0.0.
+
 ## Halves
 
 Updating the halves is optional. Keep the current LilyGO connected to the installer in BOOT mode and expand **Update Cornix halves**. Use standard Cornix LP nRF52840 halves with the expected 0x1000 application start and a verified backup. Keep your earlier UF2s for rollback. The encrypted receiver backup covers the LilyGO only.
@@ -42,7 +44,7 @@ The page handles readable flash and keys in memory. Trust the computer, browser,
 
 ## Maintainers
 
-Use Node 22, npm, desktop Chrome and the [standard cross-build tools](../BUILD.md). Set `CHROME` outside macOS. Commit a new semantic version in `installer/VERSION` and run `bash scripts/build_browser.sh`. This builds HEAD in a temporary checkout, uses a verified bootloader, remaps compiler paths, cross-builds all three targets, validates image bounds and empty credential slots, bundles local dependencies, and tests the resulting browser page. It copies only the five public artifacts into `docs/update/`. Keep earlier hashes in `versions.json` for future updates. Review the generated changes in a PR. Never bundle a personalized build.
+Use Node 22, npm, desktop Chrome and the [standard cross-build tools](../BUILD.md). Set `CHROME` outside macOS. Bump `installer/VERSION` for a new receiver release. Bump `installer/HALF_VERSION` only when releasing new Cornix firmware. With the same half version the bundler reuses the exact published templates after checking both hashes. Commit the version changes and run `bash scripts/build_browser.sh`. This builds HEAD in a temporary checkout, uses a verified bootloader, remaps compiler paths, cross-builds all three targets, validates image bounds and empty credential slots, bundles local dependencies, and tests the resulting browser page. It copies only the five public artifacts into `docs/update/`. Keep earlier hashes in `versions.json` for future updates. Review the generated changes in a PR. Never bundle a personalized build.
 
 Run `bash tools/simulator/verify.sh --browser` for the three-device simulation. `python3 scripts/package_browser.py` packages the reviewed files as a versioned zip and checksum. Serve extracted files on localhost to use the archived installer. The package is independent of the dashboard.
 
