@@ -156,7 +156,7 @@ def main(a):
     source=a.source.expanduser().resolve()
     tree=stage(source,out,a.archive)
     configure(tree,addresses)
-    meta=halves(tree,a.model) if pair else receiver(tree)
+    meta=halves(tree,a.model) if pair else receiver(tree, source)
     meta.update(base=BASE,unit=a.unit,protocol=2,role=a.operation)
     if not pair:
         boot=source/BOOT

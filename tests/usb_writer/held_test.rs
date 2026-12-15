@@ -80,6 +80,7 @@ fn take() -> Vec<Key> {
 fn releases_only_delivered_positions_and_knobs_on_the_lost_side() {
     block_on(async {
         use held::{forward, release};
+        assert!(!held::any_down());
         assert!(forward(0, Key::key(0, 1, true)).await);
         assert!(forward(1, Key::key(4, 2, true)).await);
         assert!(forward(1, Key::key(5, 1, true)).await);
@@ -135,8 +136,11 @@ fn releases_only_delivered_positions_and_knobs_on_the_lost_side() {
         }
         let presses = take();
         assert_eq!(presses.len(), 56);
+        assert!(held::any_down());
         release(0).await;
+        assert!(held::any_down());
         release(1).await;
+        assert!(!held::any_down());
         assert_eq!(
             take(),
             presses

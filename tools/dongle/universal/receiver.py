@@ -1,5 +1,6 @@
 """Apply the single-keyboard extension to an isolated copy of the reviewed main revision."""
 from pathlib import Path
+import subprocess
 from generate import generate, replace, require
 from positions import virtual, physical, translate
 from models import patch_receiver
@@ -52,12 +53,14 @@ def adapt_matrix_test(tree):
         text=text.replace(before,after)
     path.write_text(text)
 
-def receiver(tree):
+def receiver(tree, source):
     adapt_matrix_test(tree)
-    # Bundle this branch's extra simulated 15/50 ms wake test with the pinned baseline.
-    test=HERE.parents[2]/'tests/sleep_wake/simulation.rs'
-    if test.is_file() and '--two-speed' in test.read_text():
-        (tree/'tests/sleep_wake/simulation.rs').write_bytes(test.read_bytes())
+    # This generator uses the older split stack. Its parallel timing test
+    # predates the standard Cornix receiver's serialized sleep changes.
+    test = 'tests/sleep_wake/simulation.rs'
+    snapshot = '7b052699aa327381708cb366877dc49eab934c7f'
+    (tree/test).write_bytes(subprocess.check_output(
+        ['git', '-C', str(source), 'show', f'{snapshot}:{test}']))
     mapping=storage_mapping((tree/'firmware/peripherals/keyboard.toml').read_text())
     meta=generate(tree,virtual(),native_storage=True)
     meta['unlock']=[[1,1],[1,2]]

@@ -69,6 +69,7 @@ section+section{margin-top:14px}
 .battery i:before{content:"";display:block;background:currentColor;height:100%;width:var(--level)}
 .battery i:after{content:"";position:absolute;right:-4px;top:3px;width:2px;height:6px;background:currentColor}
 .battery.low{color:var(--gold)}
+.supply{display:flex;flex-wrap:wrap;gap:4px 10px;justify-content:space-between;margin-top:6px;font-size:13px}
 .measure{margin-top:6px;font-size:13px;gap:5px 12px}
 .measure b{font:500 21px/1.3 var(--mono);letter-spacing:-.04em}
 .measure .good{margin-left:auto}
@@ -252,7 +253,7 @@ function modeMask(t,c){
 }
 
 function request(kind){
-  requireValue(['X','T','B','S'].includes(kind),'Unsupported read.');
+  requireValue(['X','T','B','S','P'].includes(kind),'Unsupported read.');
   const packet=new Uint8Array(32);
   packet.set([2,240,67,78,kind.charCodeAt(0),63]);
   return packet;
@@ -272,8 +273,20 @@ function decode(kind,v,expect=request(kind)){
     requireValue(!config||(u(6)===config.timers[config.mode]&&!h(30)),'Inconsistent Bluetooth profile.');
     return {minutes:u(6),remaining:h(8),sleep:u(10),batteries,policy:u(13),config};
   }
+  if(kind==='P'){
+    return [6,19].map(at=>{
+      const raw=h(at),filtered=h(at+2),level=u(at+4),flags=u(at+5),age=u(at+6);
+      const drops=h(at+7),detail=u(at+9),reason=u(at+10),lossAge=h(at+11);
+      const absent=age===255;
+      requireValue((absent?(raw===0&&filtered===0&&level===255&&!flags):
+        (raw>=2500&&raw<=4600&&filtered>=2400&&filtered<=4700&&level<=100&&flags<=3))
+        &&(detail>>4)<=4&&(detail&6)!==6,'Invalid power telemetry.');
+      return {sample:absent?null:{raw,filtered,level,usb:!!(flags&1),charging:!!(flags&2),age},
+        drops,loss:drops?{source:detail>>4,sleep:!!(detail&1),change:detail&6,pending:!!(detail&8),reason,age:lossAge}:null};
+    });
+  }
   if(kind==='X'){
-    const x={scans:d(10),window:u(15),saved:u(16),link:u(17),sub:u(18),sleep:u(19),idle:u(20),
+    const x={power:u(30)===80&&u(31)===49,scans:d(10),window:u(15),saved:u(16),link:u(17),sub:u(18),sleep:u(19),idle:u(20),
       ms:d(21),rx:u(25),tx:u(26),drops:u(27),reason:u(28),errors:u(29)};
     requireValue(Math.max(x.link,x.saved,x.sub,x.idle)<=3&&x.sleep<=1&&x.window<=30&&u(14)<=1,'Invalid CNX1 status.');
     return x;
@@ -369,8 +382,10 @@ function trialText(trial){
     ['Restoring active timing','','warn'];
   return s.x.sleep?['Confirming sleep timing','','warn']:['Waiting for sleep','','muted'];
 }
-function renderLink({x,t,b,settings},i){
-  const level=settings?.batteries[i];
+// Retain each low warning through 20–24%. A stale or absent reading resets it.
+const lowBattery=[false,false];
+function renderLink({x,t,b,settings,power},i){
+  const health=power?.[i];
   const bit=1<<i,up=!!(x.link&bit),sub=up&&!!(x.sub&bit);
   const timing=t?.links[i],diag=b?.links[i],encrypted=up&&!!(b?.encrypted&bit);
   const ready=sub&&!!(b?.ready&bit)&&diag.stage===5;
@@ -401,12 +416,37 @@ function renderLink({x,t,b,settings},i){
     ['Accepted inputs',diag.inputs],['Last input',diag.ageMs===null?'None':duration(diag.ageMs)+' ago'],
     ['Last failure',failures[diag.failure],diag.failure?'warn':'']);
   else fields.push(['Encryption','Unknown'],['Per-side inputs','Unavailable']);
-  const battery=up&&level<=100?'<span class="battery '+(level<20?'low':'')+'"><i style="--level:'+level+'%"></i>'+level+'%</span>':'';
+  const sample=ready?health?.sample:null;
+  const fresh=sample&&sample.age<95;
+  const level=sample?(fresh?sample.level:255):settings?.batteries[i];
+  const visible=up&&(!b||ready)&&level<=100;
+  lowBattery[i]=visible&&level<(lowBattery[i]?25:20);
+  let supply='';
+  if(fresh){
+    const mode=sample.usb?(sample.charging?'Charging':'USB · no charge signal'):
+      sample.charging?'Check USB signal':'Battery';
+    supply='<div class="supply"><span class="'+(sample.charging&&!sample.usb?'warn':'good')+'">'+mode+
+      '</span><span class="mono">'+sample.raw+' mV</span></div>';
+    fields.push(['Filtered voltage',sample.filtered+' mV'],['USB power',sample.usb?'Detected':'Absent'],
+      ['Charge pin',sample.charging?'Active':'Inactive'],['Report age',sample.age+' s']);
+  }else if(sample)supply='<div class="warn">Battery report stale</div>';
+  if(health){
+    fields.push(['Ready link losses',health.drops]);
+    const loss=health.loss;
+    if(loss){
+      const source=['Unknown','Controller','GATT client','Split manager','Security'][loss.source];
+      fields.push(['Last loss',loss.age===65535?'≥18 h ago':duration(loss.age*1000)+' ago'],
+        ['Link state',loss.sleep?'Sleep':'Active'],
+        ['Timing change',(loss.change===2?'To sleep':loss.change===4?'To active':'None nearby')+(loss.pending?' · pending':'')],
+        ['Exit path',source],['Controller reason',loss.reason?hex(loss.reason):'Unavailable']);
+    }
+  }
+  const battery=visible?'<span class="battery '+(lowBattery[i]?'low':'')+'"><i style="--level:'+level+'%"></i>'+level+'%</span>':'';
   card.innerHTML='<div class="row"><h2>'+labels[bit]+battery+'</h2><span class="mono '+((b?ready:sub)?'good':'warn')+'">'+state+'</span></div>'+
     '<div class="measure"><b>'+interval+'</b><span class="small">'+description+'</span>'+
       (phase==='Confirmed'?'':'<span class="warn">'+phase+'</span>')+
       (encrypted?'<span class="good">Encrypted</span>':'')+'</div>'+
-    '<div class="tags">'+checks.map(([on,label])=>'<span class="'+(on?'yes':'')+'">'+label+'</span>').join('')+'</div>'+
+    supply+'<div class="tags">'+checks.map(([on,label])=>'<span class="'+(on?'yes':'')+'">'+label+'</span>').join('')+'</div>'+
     '<dl class="list">'+fields.map(([name,value,style])=>'<div><dt>'+name+'</dt><dd class="'+(style||'')+'">'+value+'</dd></div>').join('')+'</dl>';
   return card;
 }
@@ -613,7 +653,7 @@ function render(trial){
   current={trial,source:'live'};
   timerPanel(s);
   set('mode','Live · USB','good');
-  set('versions',['CNX1',t?'CNT1':'',b?'CNB1':'',s.settings?'CNS1':''].filter(Boolean).join(' · '));
+  set('versions',['CNX1',t?'CNT1':'',b?'CNB1':'',s.settings?'CNS1':'',s.power?'CNP1':''].filter(Boolean).join(' · '));
   set('uptime','Uptime '+duration(x.ms));
   const active=x.sub&x.link,waiting=x.link&~x.sub;
   let title=!consistent(s)?'Link state is changing':waiting?labels[waiting]+(waiting===3?' are':' is')+' still connecting':
@@ -643,6 +683,7 @@ function render(trial){
   $('export').hidden=$('export').disabled=false;
 }
 function clearLive(mode){
+  lowBattery.fill(false);
   current=null;editor=null;
   if(session){session.trial=null;session.draft=0;session.notice=''}
   $('readings').hidden=true;
@@ -660,7 +701,7 @@ $('resetTrial').onclick=()=>{
 };
 function report({source,trial}){
   return {format:'esp32-rmk-dongle-report-v1',source,units:{interval:'1.25 ms',latency:'events',timeout:'10 ms',ms:'uptime ms'},
-    sides:['left','right'],status:trial.last.x,timing:trial.last.t,diagnostics:trial.last.b,settings:trial.last.settings,
+    sides:['left','right'],status:trial.last.x,timing:trial.last.t,diagnostics:trial.last.b,settings:trial.last.settings,power:trial.last.power,
     verification:source==='live'?{idle:trial.idle,wake:trial.wake,radioTimingVerified:!!trial.wake,
       evidence:wakeEvidence(trial),verified:wakeEvidence(trial)?.inputAndUsb===true}:null};
 }
@@ -716,7 +757,7 @@ async function poll(s){
     const start=Date.now();
     // A wake can fall between any two HID reads. Retry a torn sample once
     // before replacing the last coherent baseline. Never retry a write.
-    let x,t,b,settings;
+    let x,t,b,settings,power;
     for(let pass=0;pass<2;pass++){
       x=await read(s,'X');
       if(!valid())return;
@@ -726,6 +767,9 @@ async function poll(s){
       if(!valid())return;
       settings=s.settings===false?null:await read(s,'S');
       if(!valid())return;
+      power=x.power?await read(s,'P'):null;
+      if(!valid())return;
+      requireValue(!x.power||power,'Missing power telemetry.');
       if(consistent({x,t,b,settings}))break;
     }
     requireValue((s.settings!==true||settings)&&(!s.policy||s.policy===settings?.policy),'Receiver timer or policy changed.');
@@ -737,7 +781,7 @@ async function poll(s){
     const now=Date.now();
     requireValue(now-start<=gapLimit&&(!s.trial||s.trial.last.x.ms!==x.ms),'Stale receiver status.');
     if(s.trial?.last.settings?.minutes!==settings?.minutes||!sameConfig(s.trial?.last.settings?.config,settings?.config))s.notice='';
-    s.trial=advance(s.trial,{x,t,b,settings},now-s.at);s.at=now;
+    s.trial=advance(s.trial,{x,t,b,settings,power},now-s.at);s.at=now;
     clearTimeout(s.expiry);
     s.expiry=setTimeout(()=>{if(session===s)clearLive('Stale')},gapLimit);
     set('message','');render(s.trial);

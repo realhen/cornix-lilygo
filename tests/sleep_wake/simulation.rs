@@ -26,6 +26,13 @@ mod sleep;
 pub mod timing;
 mod cornix_commissioning {
     pub use crate::timing;
+    pub mod held {
+        use super::super::*;
+        pub static DOWN: AtomicBool = AtomicBool::new(false);
+        pub fn any_down() -> bool {
+            DOWN.load(Ordering::Relaxed)
+        }
+    }
 }
 use event::SleepStateEvent;
 use sleep::report_activity;
@@ -346,15 +353,24 @@ fn main() {
         embassy_futures::block_on(sleep::idle::load());
         report_activity();
         advance(0);
+        cornix_commissioning::held::DOWN.store(true, Ordering::Relaxed);
+        advance(300_000);
+        assert!(!state::current_sleep_state());
+        cornix_commissioning::held::DOWN.store(false, Ordering::Relaxed);
+        report_activity();
+        advance(0);
         for _ in 0..3 {
             assert_eq!(settings(), (5, 300, 0));
             advance(299_999);
             assert!(!state::current_sleep_state());
             advance(1);
             assert_eq!(settings(), (5, 0, 1));
-            for half in [&left, &right] {
-                half.complete(0, true);
-            }
+            assert!(left.pending.get().is_some() && right.pending.get().is_none());
+            advance(500);
+            assert!(right.pending.get().is_none());
+            left.complete(0, true);
+            advance(1);
+            right.complete(0, true);
             advance(1);
             for (id, half) in [&left, &right].into_iter().enumerate() {
                 expect(id, Phase::Confirmed, 40);
@@ -388,11 +404,13 @@ fn main() {
     advance(2001);
     assert_eq!(settings().0, 30);
     left.complete(0, true);
+    advance(0);
     right.complete(0, true);
     advance(1);
     assert_eq!(left.params().peripheral_latency, 30);
     advance(1_800_000);
     left.complete(0, true);
+    advance(0);
     right.complete(0, true);
     advance(0);
     expect(0, Phase::Confirmed, 160);
@@ -403,6 +421,7 @@ fn main() {
     advance(2001);
     assert_eq!(settings(), (7, 0, 1));
     left.complete(0, true);
+    advance(0);
     right.complete(0, true);
     advance(0);
     expect(1, Phase::Confirmed, 12);
@@ -410,6 +429,7 @@ fn main() {
     report_activity();
     advance(2001);
     left.complete(0, true);
+    advance(0);
     right.complete(0, true);
     advance(0);
     expect(0, Phase::Confirmed, 12);
@@ -441,10 +461,10 @@ fn main() {
     advance(1);
     for cycle in 0..3 {
         assert!(state::current_sleep_state());
-        for id in 0..2 {
-            expect(id, Phase::Pending, 12);
-        }
+        expect(0, Phase::Pending, 12);
+        assert!(right.pending.get().is_none());
         left.complete(0, true);
+        advance(0);
         right.complete(0, true);
         advance(1);
         for id in 0..2 {
@@ -487,19 +507,17 @@ fn main() {
             advance(300_000);
         }
     }
-    // Activity while the left idle update is outstanding must win.
+    // A key arriving before LEFT completes cancels the queued RIGHT slowdown.
     advance(300_000);
-    right.complete(0, true);
-    advance(1);
+    assert!(left.pending.get().is_some() && right.pending.get().is_none());
     report_activity();
     advance(1);
     left.complete(0, true);
     advance(1);
-    for id in 0..2 {
-        expect(id, Phase::Pending, 16);
-    }
+    expect(0, Phase::Pending, 16);
+    expect(1, Phase::Confirmed, 12);
+    assert!(right.pending.get().is_none());
     left.complete(0, true);
-    right.complete(0, true);
     advance(1);
     for id in 0..2 {
         expect(id, Phase::Confirmed, 12);
@@ -528,6 +546,7 @@ fn main() {
         assert_eq!(settings(), (1, n, (n == 0) as u8));
     }
     left.complete(0, true);
+    advance(0);
     right.complete(0, true);
     advance(0);
     for id in 0..2 {
@@ -547,6 +566,7 @@ fn main() {
     assert_eq!(settings(), (60, 3600, 0));
 
     left.complete(0, true);
+    advance(0);
     right.complete(0, true);
     advance(0);
     for id in 0..2 {
@@ -560,6 +580,7 @@ fn main() {
     advance(1);
     assert_eq!(settings(), (60, 0, 1));
     left.complete(0, true);
+    advance(0);
     right.complete(0, true);
     advance(0);
     for id in 0..2 {
@@ -575,6 +596,7 @@ fn main() {
     advance(1000);
     assert_eq!(settings(), (60, 3599, 0));
     left.complete(0, true);
+    advance(0);
     right.complete(0, true);
     advance(0);
     for id in 0..2 {
@@ -585,6 +607,7 @@ fn main() {
     advance(1);
     left.complete(0, true);
     left.actual.set(sleep_split_conn_params().into());
+    advance(0);
     right.complete(0, true);
     advance(1);
     expect(0, Phase::Retry, 16);

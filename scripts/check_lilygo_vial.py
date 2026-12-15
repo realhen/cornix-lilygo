@@ -18,6 +18,7 @@ def check(condition, reason):
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--split', action='store_true', help='Read aggregate counters on the native split build')
 parser.add_argument('--timing', action='store_true', help='Read actual per-link CNT1 parameters')
+parser.add_argument('--power', action='store_true', help='Read raw voltage, supply, age and last established link losses')
 parser.add_argument('--links', action='store_true', help='Read per-side security and input counters')
 parser.add_argument('--require-secure', action='store_true', help='Require two enrolled, authenticated and input-ready links')
 profile = parser.add_mutually_exclusive_group()
@@ -37,7 +38,7 @@ dev.open_path(matches[0]['path'])
 
 def get(command, page=0):
     # RMK rmk-types/src/protocol/vial.rs and the read-only Cornix status extension.
-    check(command in (b'\xfe\x00', b'\xfe\x01', b'\xfe\x02', b'\x02\x01', b'\x02\xf0CNX?', b'\x02\xf0CNT?', b'\x02\xf0CNB?', b'\x02\xf0CNS?'), 'unexpected command')
+    check(command in (b'\xfe\x00', b'\xfe\x01', b'\xfe\x02', b'\x02\x01', b'\x02\xf0CNX?', b'\x02\xf0CNT?', b'\x02\xf0CNB?', b'\x02\xf0CNS?', b'\x02\xf0CNP?'), 'unexpected command')
     request = (command + page.to_bytes(2, 'little')).ljust(32, b'\0')
     check(dev.write(b'\0' + request) >= 32, 'short request')
     response = bytes(dev.read(32, 1500))
@@ -65,8 +66,11 @@ try:
     after = uptime()
     check(after >= before + 1900, 'uptime did not advance')
     print(f'Vial v6 ID and {size}-byte definition matched. Uptime {before} -> {after} ms.')
-    if args.settings:
+    if args.settings or args.require_idle or args.require_active:
         s = get(b'\x02\xf0CNS?')
+        # Legacy RMK echoes unknown read requests. Only fall back on an exact echo.
+        args.settings = args.settings or s != b'\x02\xf0CNS?'.ljust(32, b'\0')
+    if args.settings:
         check(s[:6] == b'\x02\xf0CNS1' and s[7] == 0 and 1 <= s[6] <= 60 and s[13] in (1, 2, 3), 'Missing idle setting')
         seconds = int.from_bytes(s[8:10], 'little')
         check(s[10] <= 1 and seconds <= 60*s[6] and (not s[10] or seconds == 0)
@@ -96,6 +100,13 @@ try:
         # Totals wrap every 256. A layer action or knob turn need not send a keyboard report.
         print(f'Input events {status[25]}, keyboard reports {status[26]}, disconnects {status[27]}, '
               f'last reason {status[28]}, decode errors {status[29]}')
+    if args.power:
+        from check_power import describe_power
+        try:
+            for line in describe_power(get(b'\x02\xf0CNP?')):
+                print(line)
+        except ValueError as error:
+            raise SystemExit(str(error))
     if args.links or args.require_secure:
         from check_links import both_secure, decode_links, describe_links
         try:

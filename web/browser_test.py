@@ -36,7 +36,7 @@ const fake=Object.assign(new EventTarget(),{
       if(id!==0||!fixed||m<1||m>60||packet.join(',')!==[3,240,67,78,83,33,m,255^m,73,68,76,69,...Array(20).fill(0)].join(','))badQuery=true;
       writes++;
       if(response!=='failed'&&response!=='mismatch')minutes=m;}
-    }else if(id!==0||packet.length!==32||!['X','T','B','S'].includes(kind)||
+    }else if(id!==0||packet.length!==32||!['X','T','B','S','P'].includes(kind)||
       packet.join(',')!==[2,240,67,78,kind.charCodeAt(0),63,...Array(26).fill(0)].join(','))badQuery=true;
     if(response==='timeout')return;
     if(response==='busy')throw Error('busy');
@@ -45,6 +45,7 @@ const fake=Object.assign(new EventTarget(),{
       v.setUint8(5,49);
       new Uint8Array(v.buffer).set([3,3,3],16);
       v.setUint32(21,clock,true);
+      if(response.startsWith('power'))new Uint8Array(v.buffer).set([80,49],30);
       v.setUint8(25,130);v.setUint8(26,130);
       if(response!=='stale')clock+=1300;
       v.setUint8(19,+(response==='sleep'));v.setUint8(20,response==='sleep'?3:0);
@@ -53,6 +54,17 @@ const fake=Object.assign(new EventTarget(),{
       if(response==='badStatus')v.setUint8(18,4);
       if(response==='badPrefix')v.setUint8(4,0);
       if(config)v.setUint8(20,response==='sleep'&&!sameConfig(...pair(config))?3:0);
+    }else if(kind==='P'){
+      v.setUint8(5,49);
+      for(const at of [6,19]){
+        v.setUint16(at,4110,true);v.setUint16(at+2,4100,true);
+        v.setUint8(at+4,89);v.setUint8(at+5,at===6?3:0);v.setUint8(at+6,2);
+        v.setUint16(at+7,1,true);v.setUint8(at+9,27);v.setUint8(at+10,8);
+      }
+      if(response==='powerIdle')v.setUint8(11,1);
+      if(/^powerLevel[0-9]+$/.test(response))v.setUint8(10,Number(response.slice(10)));
+      if(response==='powerBad')v.setUint8(11,4);
+      if(response==='powerStale')v.setUint8(12,95);
     }else if(kind==='S'){
       if(config){
         const m=config.timers[config.mode];
@@ -159,6 +171,20 @@ TEST = """<script>
   for(const mode of ['badID','badPrefix','badStatus','badTiming','badDiag','noAuth','badReady','wrongOrder','busy']){
     await connect(mode);check(!session&&!fake.opened&&$('message').textContent.length>0,mode);
   }
+  await connect('power');
+  check(log.at(-1)==='P'&&$('sides').innerText.includes('Charging')&&$('sides').innerText.includes('4110 mV'),'live power');
+  check($('sides').textContent.includes('4100 mV')&&$('sides').textContent.includes('To sleep · pending'),'health details');
+  check(report(current).power[0].loss.reason===8,'controller reason export');
+  await step('powerIdle');check($('sides').innerText.includes('USB · no charge signal'),'USB alone does not imply full');
+  for(const [level,low] of [[20,false],[19,true],[21,true],[24,true],[25,false],[0,true]]){
+    await step('powerLevel'+level);
+    const badge=$('sides').firstChild.querySelector('.battery');
+    check(badge.textContent===level+'%'&&badge.classList.contains('low')===low&&
+      !$('sides').lastChild.querySelector('.battery.low'),'independent low warning '+level);
+  }
+  await step('powerStale');check($('sides').firstChild.innerText.includes('stale')&&!$('sides').firstChild.innerText.includes('4110'),'expired');
+  await step('powerLevel22');check(!$('sides').querySelector('.battery.low'),'stale resets warning');
+  await step('powerBad');check(!session&&blank(),'reject malformed power flags');
   await connect('timeout');const count=log.length;
   check(session.busy&&blank(),'blank while waiting for first poll');await poll(session);check(count===log.length,'single flight');
   await wait(2220);check(!session&&!fake.opened&&blank(),'timeout closes');

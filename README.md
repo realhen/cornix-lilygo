@@ -27,6 +27,12 @@ Wait for **Live · USB**. Choose a profile, select **Save to receiver** and wait
 
 The dashboard stays blank until it receives a live USB reading. Disconnecting clears the readings and hides the controls. Earlier firmware may support monitoring or the timer alone.
 
+## Cornix LP battery and link status
+
+With the [matched standard firmware](BUILD.md#updating-an-existing-standard-cornix-set), each half reports USB power and its charge pin separately. **CHARGE** means both signals are active. **USB** means power is present with no active charge signal. It does not establish a full battery. **CHECK** means the charge pin is active without detected USB power.
+
+The dashboard shows measured voltage, filtered voltage, sample age and the last loss of an input-ready connection per half. A timing change near a disconnect can help diagnose it, but cannot establish the cause. Percentages are estimates. The warning starts below 20% and clears at 25%. Readings expire after 95 seconds or on disconnect.
+
 ## Display and BOOT button
 
 The [experimental receiver](tools/dongle/README.md#keyboard-name-on-the-display) shows the connected model in the upper left. Pair a compatible Lily58 and the title changes to **LILY58**. The standard Cornix LP build keeps its fixed title.
