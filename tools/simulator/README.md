@@ -1,0 +1,62 @@
+# Three-device firmware simulation
+
+Run this before flashing a change to the standard Cornix LP firmware. No keyboard, USB device, Bluetooth adapter or owner credentials are needed. The simulator uses local sockets and dynamically translated ARM instructions.
+
+## Run all four scenarios
+
+Start in the repository root with the [firmware toolchain](../../BUILD.md#toolchain) installed and the espup environment sourced. Use Python 3.13 in a virtual environment. The installer knows the Espressif 1.5.0 archives for Apple Silicon and Linux x86-64 and ARM64. The reference run used Apple Silicon.
+
+```sh
+python3 -m pip install -r tools/simulator/requirements.txt platformio 'esptool>=5,<6'
+bash tools/simulator/verify.sh
+```
+
+The command snapshots the current contents of Git-tracked files, including edits. Add new firmware files to Git before running it. It builds the PlatformIO bootloader, a simulation receiver and both half images. It installs the pinned emulator in a private temporary directory, runs each scenario with fresh virtual flash and removes the directory on exit. A failed build, timeout or failed assertion exits nonzero. The idle scenarios take several minutes of wall time. The optional GitHub Actions template uses the same entry point.
+
+| Scenario | What must happen |
+| --- | --- |
+| `typing` | Both halves enroll using disposable keys. Left A, left Shift with right Y and right J produce eight exact USB keyboard reports including releases. Vial v6 returns the full matching keymap definition. ADC conversion, link status and the display match the reference. |
+| `wrong-key` | A one-bit error introduced in the right controller's long-term key reply causes a MIC failure before GATT setup. The left half still synchronizes. |
+| `hold` | Left Shift stays down across a one-minute idle timer. After 62 emulated seconds the receiver must still be active. Right Y must include Shift. The release sequence must match. |
+| `sleep` | Both links change from 15 ms / 49 skips / 3 s timeout to 50 ms / 99 skips / 11 s timeout after one quiet minute. Right J wakes the keyboard, left A follows, and both virtual controllers confirm 15 ms again. All 12 reports must arrive. |
+
+## Rerun one scenario or inspect a failure
+
+Choose a **new directory outside Git**. This path keeps the build, disposable keys, logs and decoded display captures private. Never flash or upload these images. Rebuild in a new directory after changing firmware. The runner reuses the selected snapshot.
+
+```sh
+LAB="$(mktemp -d)/lab"
+python3 tools/simulator/build.py "$LAB"
+python3 tools/simulator/install.py "$LAB"
+python3 tools/simulator/run.py "$LAB" typing
+python3 tools/simulator/run.py "$LAB" wrong-key
+python3 tools/simulator/run.py "$LAB" hold
+python3 tools/simulator/run.py "$LAB" sleep
+```
+
+For a cached build, pass `--archive /path/to/rmk.tar.gz --boot /path/to/bootloader.bin` to the builder or wrapper. These inputs go through the ordinary firmware digest checks. The installer accepts `--binary` and `--tools` for the corresponding Espressif release and source tarballs. Set `CARGO_NET_OFFLINE=true` only with populated caches.
+
+Under `$LAB/runs`, inspect the matching log and scenario directory. `arm.json` records each half's GPIO, ADC, authentication and ATT counts. `keys.json` holds the received HID bytes. USB readbacks include `status.json`, `held.json`, `asleep.json` and `awake.json` as applicable. Compare `panel.png` and `sleep.png` before accepting any intentional change to the reference pixel hashes. The changing countdown region is excluded. A successful run writes `result.txt`.
+
+## Enable automatic PR checks
+
+[simulator.yml](simulator.yml) is a workflow template. It is inactive in this directory. A maintainer with workflow write permission can add it to the repository with the following commands and submit the change for review.
+
+```sh
+mkdir -p .github/workflows
+cp tools/simulator/simulator.yml .github/workflows/simulator.yml
+git add .github/workflows/simulator.yml
+```
+
+The job runs on pull requests and manual dispatches with read-only contents access and no persisted checkout credentials. It installs tools on a disposable Ubuntu runner, calls the same local verification script and uploads no firmware, logs or identities. Check the first hosted run before making it a required check.
+
+## Extend the test
+
+- [Matrix scenarios](nordic/scenario.py) close physical row and column contacts using the pin mapping in the snapshot. Change the input sequence here. Keep the expected [HID bytes and assertions](run.py) independent. Update the [USB host](usbhost.py) report milestones for a different sequence length.
+- [ARM execution](nordic/chip.py) validates each UF2 against its release manifest, template and ELF load segments, then starts the packaged application at its reset vector. Matching symbols identify radio hooks and interrupt handlers. Recheck the unique WFE instruction pattern when changing compilers or the executor.
+- [Virtual controllers](nordic/controller.py) route HCI and ATT to Bumble. The ARM firmware provides the GATT server, key replies, scanning, debouncing and split events. Unsupported intercepted calls fail. The listed initialization calls, clocks, flash, GPIO, ADC and interrupt delivery are models.
+- [Receiver adapters](build.py) patch disposable copies of esp-radio and the USB OTG driver only. UART1 carries HCI traffic. The USB driver explicitly rearms OUT endpoints. [The harness](harness.py) boots the ESP32-S3 ROM and runs the receiver, virtual enrollment button, USB host and [LCD decoder](panel.py).
+
+## Coverage limits
+
+The nRF bootloaders, Nordic controller libraries, ESP radio, physical USB bus, browser, real interrupt timing, RF interference and power use are outside the model. The simulator checks key agreement and rejection at the virtual controller boundary. It cannot establish over-the-air encryption or hardware latency. Keep the [hardware checks](../../BUILD.md) for release candidates. Experimental universal and Lily58 builds need their own profiles before using this runner.

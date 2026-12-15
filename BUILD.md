@@ -4,6 +4,8 @@ This guide covers the standard Cornix LP firmware. For other board profiles and 
 
 This is an experimental firmware port. You need a spare input device, the standard LilyGO T-Dongle S3 (ESP32-S3, 16 MiB flash), and both compatible Cornix LP nRF52840 halves. Stock direct mode and the generic BLE passthrough bridge do not implement this protocol. Check the [board wiring](reference/lilygo-s3-board.toml), [half pin definitions](firmware/peripherals/keyboard.toml) and [memory map](firmware/peripherals/memory.x) first.
 
+For development, run the [three-device simulator](tools/simulator/README.md) with disposable identities before connecting hardware.
+
 ## Before changing hardware
 
 - Export the current layout from [Vial.rocks](https://vial.rocks/). Retain the original firmware and a tested restore procedure for each side. Record which side owns each file. Inspect the bootloader information on each UF2 drive separately. This project expects an application beginning at `0x1000` and reserves settings at `0x98000`. Do not proceed on a different bootloader or memory layout. Stock recovery can require a different bootloader or SoftDevice. A raw CURRENT.UF2 readback is not automatically safe to flash.

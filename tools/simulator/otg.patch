@@ -1,0 +1,16 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1382,4 +1382,5 @@
+                     // Clear NAK to indicate we are ready to receive more data
+                     self.regs.doepctl(index).modify(|w| {
++                        w.set_epena(true);
+                         w.set_cnak(true);
+                     });
+@@ -1566,4 +1567,7 @@
+         // wait for status response from host after sending the last packet
+         if last {
++            // The emulated OTG needs the status OUT stage armed explicitly.
++            self.regs.doeptsiz(0).modify(|w| { w.set_pktcnt(1); w.set_xfrsiz(64); });
++            self.regs.doepctl(0).modify(|w| {w.set_cnak(true);w.set_epena(true);});
+             trace!("control: data_in waiting for status");
+             self.ep_out.read(&mut []).await?;

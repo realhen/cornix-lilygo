@@ -1,0 +1,59 @@
+--- a/src/ble/controller/mod.rs
++++ b/src/ble/controller/mod.rs
+@@ -252,4 +252,6 @@
+     ) -> Poll<Self::Output> {
+         HCI_WAKER.register(cx.waker());
++        super::btdm::pump_virtual_hci();
++        cx.waker().wake_by_ref();
+
+         if have_hci_read_data() {
+@@ -272,4 +274,6 @@
+     ) -> Poll<Self::Output> {
+         HCI_WAKER.register(cx.waker());
++        super::btdm::pump_virtual_hci();
++        cx.waker().wake_by_ref();
+
+         if have_hci_packet() {
+--- a/src/ble/btdm.rs
++++ b/src/ble/btdm.rs
+@@ -438,5 +438,13 @@
+         );
+
+-        API_vhci_host_send_packet(packet.as_ptr(), packet.len() as u16);
++
++        if packet.is_empty() {
++            API_vhci_host_send_packet(packet.as_ptr(), packet.len() as u16);
++        } else {
++            for &v in (packet.len() as u16).to_le_bytes().iter().chain(packet.iter()) {
++                core::ptr::write_volatile(0x60010000 as *mut u32, v as u32);
++            }
++        }
++        notify_host_send_available();
+
+         #[cfg(all(esp32, feature = "coex"))]
+@@ -450,2 +458,25 @@
+     super::dump_packet_info(packet);
+ }
++
++// Simulator only. UART1 carries H4 events and ACL data from Bumble.
++pub(crate) fn pump_virtual_hci() {
++    use core::ptr::read_volatile;
++    // One reader. Complete incoming frames are handed to the original callback.
++    static mut BUF: [u8; 1026] = [0;1026];
++    static mut POS: usize = 0;
++    unsafe {
++        while read_volatile(0x6001001c as *const u32) & 0x3ff != 0 {
++            BUF[POS] = read_volatile(0x60010000 as *const u32) as u8;
++            POS+=1;
++            if POS >= 2 {
++                let n = u16::from_le_bytes([BUF[0], BUF[1]]);
++                assert!(n>0 && n<=1024);
++                if POS == 2+n as usize {
++                    POS=0;
++                    notify_host_recv(addr_of_mut!(BUF).cast::<u8>().add(2),n);
++                    return;
++                }
++            }
++        }
++    }
++}
