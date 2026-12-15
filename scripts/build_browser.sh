@@ -24,6 +24,7 @@ node installer/serial_test.mjs
 node installer/drive_test.mjs
 node installer/test.mjs
 node installer/quick_test.mjs
+node installer/profiles_test.mjs
 node installer/browser_test.mjs
 python3 scripts/pages.py --check
 python3 web/browser_test.py --pages

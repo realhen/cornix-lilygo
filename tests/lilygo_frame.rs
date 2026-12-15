@@ -19,7 +19,12 @@ fn render_theme(
     theme: frame::Theme,
 ) -> Vec<u8> {
     let frame = frame::Frame {
-        lines: status.render_text(),
+        // The original golden pixels use this specific keyboard title.
+        lines: {
+            let mut lines = status.render_text();
+            lines[0][..9].copy_from_slice(b"CORNIX LP");
+            lines
+        },
         timer,
         theme,
         low: [false; 2],

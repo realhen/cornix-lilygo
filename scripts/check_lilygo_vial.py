@@ -82,7 +82,7 @@ try:
                 profiles = decode_profile(s)
             except ValueError as error:
                 raise SystemExit(str(error))
-            policy = ("Recommended", "Factory-style", "Custom")[s[16]]
+            policy = ("Recommended", "Long sleep", "Custom")[s[16]]
             for state, (it, skips, to) in zip(("Active","Sleep"),profiles):
                 print(f"{policy} {state} · {it*1.25:g} ms, {skips} skips, {to/100:g} s timeout")
         print(f'Sleep after {s[6]} min, {seconds} s remaining, '

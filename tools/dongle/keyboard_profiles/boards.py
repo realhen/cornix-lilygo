@@ -25,7 +25,7 @@ FIVE = (5,6,7,8,9)
 BOARDS = {
     "corne": Shield("CORNE", (4,5,6,7), CORNE, (3,4,5)),
     "corne-5": Shield("CORNE 5", (4,5,6,7), CORNE, (3,4,5), trim=1),
-    "lily58": Shield("LILY58", FIVE, SIX, (1,2,3,4), ((4,5),)),
+    "lily58": Shield("LILY58", FIVE, SIX, (1,2,3,4), ((4,5),), ((21,20),)),
     "sofle": Shield("SOFLE", FIVE, SIX, (0,1,2,3,4), ((4,5),), ((21,20),(20,21))),
     "iris": Shield("IRIS", (6,7,8,0,4), SIX, (3,4,5), ((4,2),)),
     "kyria": Shield("KYRIA", (8,7,6,4), CORNE+(16,10), (3,4,5,6,7), ((2,6),(2,7)), ((9,5),(5,9))),
@@ -61,7 +61,7 @@ def builtin(name):
                           direct_pins=[row[::-1] if side else row for row in direct])
         half = dict(rows=count, cols=width, row_offset=side*count, col_offset=0,
                     matrix=matrix, battery=dict(battery_adc_pin='vddh'))
-        if board.encoders:
+        if side < len(board.encoders):
             a,b = board.encoders[side]
             enc = dict(pin_a=PINS[a],pin_b=PINS[b],internal_pullup=True,phase="resolution",resolution=4)
             half['input_device'] = {'encoder':[enc]}

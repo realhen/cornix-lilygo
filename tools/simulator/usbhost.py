@@ -84,6 +84,7 @@ def diagnostics(name="status"):
     versions = yield from request(b"\x02\xf0CNV?")
     if versions[2:6] == b"CNV1":
         snapshots["firmware"] = list(versions[6:15])
+        snapshots["keyboard"] = versions[15:24].decode("ascii").strip()
     for cmd in ("CNS", "CNB", "CNT", "CNX"):
         packet = yield from request(b"\x02\xf0" + cmd.encode() + b"?")
         assert packet[2:6] == (cmd + "1").encode()
@@ -106,7 +107,60 @@ def diagnostics(name="status"):
             chunks.append((yield from request(b"\xfe\x02" + page.to_bytes(2, "little"))))
         actual = json.loads(lzma.decompress(b"".join(chunks)[:size], memlimit=32 << 20))
         root = Path("standard")
-        assert actual == json.loads((root / "firmware/receiver/vial.json").read_text())
+        profiles = root / ".upstream/defaults.json"
+        if profiles.exists():
+            definition, codes = json.loads(profiles.read_text())[str(vial[11])]
+            assert actual == definition and actual["name"] == os.environ["KEYBOARD"]
+            snapshots["vial_model"] = actual["name"]
+            if codes:
+                if os.environ["CASE"] == "readback":
+                    codes[19], codes[900] = 5, 0
+                    snapshots["edits_restored"] = True
+                for start in range(0, 900, 14):
+                    count = min(14, 900-start)
+                    cmd = struct.pack(">BHB", 0x12, 2*start, 2*count)
+                    reply = yield from request(cmd)
+                    got = list(struct.unpack_from(f">{count}H", reply, 4))
+                    assert got == codes[start:start+count], (start, got, codes[start:start+count])
+                for index in range(20):
+                    reply = yield from request(bytes([0xfe,3,index//2,index%2]))
+                    expected = codes[900+index*2:902+index*2]
+                    assert list(struct.unpack_from(">HH", reply)) == expected[::-1], (index,reply[:4],expected)
+                if os.environ["CASE"] == "persist":
+                    yield from request(bytes([5,0,2,1,0,5]))
+                    yield from request(bytes([0xfe,4,0,0,1,0,0]))
+                    assert (yield from request(bytes([4,0,2,1])))[4:6] == bytes([0,5])
+                if os.environ["CASE"] == "layers":
+                    # Edit only the private emulated flash. A is at (2,1).
+                    assert codes[19] == 4
+                    yield from request(bytes([5,0,2,1,0,5]))
+                    assert (yield from request(bytes([4,0,2,1])))[4:6] == bytes([0,5])
+                    yield from request(bytes([0x13,0,38,2,0,4]))
+                    assert (yield from request(bytes([4,0,2,1])))[4:6] == bytes([0,4])
+                    for code in [0, codes[900]]:
+                        yield from request(bytes([0xfe,4,0,0,1,0,code]))
+                        assert (yield from request(bytes([0xfe,3,0,0])))[:4] == bytes([0,codes[901],0,code])
+                    snapshots["vial_edits"] = True
+                snapshots["keymap_cells"] = 900
+                snapshots["encoder_directions"] = 40
+        else:
+            assert actual == json.loads((root / "firmware/receiver/vial.json").read_text())
+        if os.environ["CASE"] == "matrix":
+            # Give every physical switch a unique, ordinary HID key via Vial.
+            # No host input is injected. Only this run's volatile flash changes.
+            keys = [k for row in actual["layouts"]["keymap"] for k in row
+                    if isinstance(k,str) and "\n" not in k]
+            assert len(keys) == len(set(keys)) == len(json.loads(os.environ["CONTACTS"]))
+            if actual["name"] == "CORNIX LP":
+                # Its KLE rows follow column stagger rather than scan order.
+                lookup = json.loads((root/".upstream/cornix_order.json").read_text())
+                assert sorted(keys) == sorted(lookup)
+                keys = lookup
+            for i,k in enumerate(keys):
+                r,c = map(int,k.split(','))
+                yield from request(bytes([5,0,r,c,0,i+4]))
+                assert (yield from request(bytes([4,0,r,c])))[4:6] == bytes([0,i+4])
+            (out/"remapped").touch()
         snapshots.update(definition_bytes=size, definition_matches=True)
         if os.environ["CASE"] == "display":
             snapshots["display"] = yield from display_check()
@@ -150,6 +204,10 @@ def hid(self, i, inn):
             yield from diagnostics()
             if os.getenv("SLEEP_TEST"):
                 self.spawn(wait_for_sleep(self))
+        if os.environ["CASE"] == "matrix":
+            if len(reports) == 8+2*len(json.loads(os.environ["CONTACTS"])):
+                yield from diagnostics("matrix")
+            continue
         if len(reports) == 12:
             yield dict(
                 endpoint=2,

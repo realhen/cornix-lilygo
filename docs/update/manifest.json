@@ -1,25 +1,230 @@
 {
-  "version": "1.1.0",
-  "halfVersion": "1.0.0",
+  "version": "1.2.0",
+  "halfVersion": "1.1.0",
+  "keyboards": [
+    {
+      "name": "cornix",
+      "id": 1,
+      "label": "CORNIX LP",
+      "keys": 50
+    },
+    {
+      "name": "corne",
+      "id": 2,
+      "label": "CORNE",
+      "keys": 42,
+      "left": {
+        "offset": 0,
+        "size": 279868,
+        "sha256": "492ded837b74e619c1f14f9d32b31ac0a326f72db22c4e2ee819523567e788d6"
+      },
+      "right": {
+        "offset": 279868,
+        "size": 279884,
+        "sha256": "471b0755c5f9e829c451174bcf8e598436b9b393da4079a4d8faef90ff7ae3ad"
+      }
+    },
+    {
+      "name": "corne-5",
+      "id": 3,
+      "label": "CORNE 5",
+      "keys": 36,
+      "left": {
+        "offset": 559752,
+        "size": 279868,
+        "sha256": "b6ac7f44293e948245fb539e245237ad8543863415c192f8fb70a65388df10f4"
+      },
+      "right": {
+        "offset": 839620,
+        "size": 279884,
+        "sha256": "7dfdc95826ab8bac1ba9c332e02e1339b0e33abb5757b6b28507a101c5bbd339"
+      }
+    },
+    {
+      "name": "lily58",
+      "id": 4,
+      "label": "LILY58",
+      "keys": 58,
+      "left": {
+        "offset": 1119504,
+        "size": 281588,
+        "sha256": "027f4f2e4f6730e960b7be82d9669ca171febec7aaea9afcfcde8aa7072bee73"
+      },
+      "right": {
+        "offset": 1401092,
+        "size": 279988,
+        "sha256": "e9ae189afe795eafb64d14b378b3f0b54dc598b9325cd8fb184a5e184e3fe417"
+      }
+    },
+    {
+      "name": "sofle",
+      "id": 5,
+      "label": "SOFLE",
+      "keys": 60,
+      "left": {
+        "offset": 1681080,
+        "size": 281588,
+        "sha256": "e68e03dc6f2b109528ea5d85b558b71cf6afe5a9f6917ca556089d4564d941a0"
+      },
+      "right": {
+        "offset": 1962668,
+        "size": 281604,
+        "sha256": "ff90347352babacd1b5fea25ea9583e0b600abca50e54710ea52914d9da708b2"
+      }
+    },
+    {
+      "name": "iris",
+      "id": 6,
+      "label": "IRIS",
+      "keys": 56,
+      "left": {
+        "offset": 2244272,
+        "size": 279972,
+        "sha256": "88519597e49919d6a0aabbd0dfa140798de33a641e01993046aaeb2c194df721"
+      },
+      "right": {
+        "offset": 2524244,
+        "size": 279980,
+        "sha256": "91b6f1d5dc001aa43466c37d975ad4c0d90a60bc7b447703f3e5b24365b434b0"
+      }
+    },
+    {
+      "name": "kyria",
+      "id": 7,
+      "label": "KYRIA",
+      "keys": 50,
+      "left": {
+        "offset": 2804224,
+        "size": 281524,
+        "sha256": "335f19baef0b31fa8b73d31fc9558402cfd1ca204698c42e593c306e38740fa9"
+      },
+      "right": {
+        "offset": 3085748,
+        "size": 281532,
+        "sha256": "b217e943f6c7d991dcfbe886c1eab94d63939b4035d09fd5d2dc14e853d29287"
+      }
+    },
+    {
+      "name": "aurora-corne",
+      "id": 8,
+      "label": "A CORNE",
+      "keys": 42,
+      "left": {
+        "offset": 3367280,
+        "size": 281476,
+        "sha256": "3ca05183972783be9dceb5918cda8b120875f57e3d2e864ec4341dac6e121be2"
+      },
+      "right": {
+        "offset": 3648756,
+        "size": 281476,
+        "sha256": "9c9d76e8c91bfa11f8139ffb163840d36463ca52fd9264c49e79b906dc87a891"
+      }
+    },
+    {
+      "name": "aurora-lily58",
+      "id": 9,
+      "label": "A LILY58",
+      "keys": 58,
+      "left": {
+        "offset": 3930232,
+        "size": 281636,
+        "sha256": "57b4b9d66969e1efacd823bb1bba74e8001f2c8b1da51c0d35b1e9b16ff5b969"
+      },
+      "right": {
+        "offset": 4211868,
+        "size": 281660,
+        "sha256": "40afba5a3107f38df6adcd334c1bf6b939ba4aecd5a3ce9264cebbeaf322c171"
+      }
+    },
+    {
+      "name": "jorne",
+      "id": 10,
+      "label": "JORNE",
+      "keys": 44,
+      "left": {
+        "offset": 4493528,
+        "size": 279868,
+        "sha256": "d03229651bb6a6726eea98773286f21cff5d3cafecbe5a430e52a1ff7d880645"
+      },
+      "right": {
+        "offset": 4773396,
+        "size": 279884,
+        "sha256": "47dbdc9b3c496097ed38c8526945318e0438097ed907555d44c032985fee5184"
+      }
+    },
+    {
+      "name": "helix",
+      "id": 11,
+      "label": "HELIX",
+      "keys": 64,
+      "left": {
+        "offset": 5053280,
+        "size": 280004,
+        "sha256": "fcf6d11f6158606d7454b42afabe4f2d1dcd2fe54cc76840aad94a282fa1b73f"
+      },
+      "right": {
+        "offset": 5333284,
+        "size": 280004,
+        "sha256": "aa0402952dbea4576ad78f6622b59e772b521d5b5c1decf8e7ae0d0caf55ddfd"
+      }
+    },
+    {
+      "name": "lotus58",
+      "id": 12,
+      "label": "LOTUS58",
+      "keys": 60,
+      "left": {
+        "offset": 5613288,
+        "size": 281580,
+        "sha256": "814446ae0145e2da8343e5cf75d634be0011631376d513c1beef6ab501432b98"
+      },
+      "right": {
+        "offset": 5894868,
+        "size": 281588,
+        "sha256": "25f00163c795dd64357ef8ae07d1240e1a410e1223dd91bd0e04ea729145d150"
+      }
+    },
+    {
+      "name": "sweep",
+      "id": 13,
+      "label": "SWEEP",
+      "keys": 34,
+      "left": {
+        "offset": 6176456,
+        "size": 281108,
+        "sha256": "74a2ce0e4581cedf5f53119636b8a0fb03803b8eb7ba647598e6af0d93f6cdd1"
+      },
+      "right": {
+        "offset": 6457564,
+        "size": 281116,
+        "sha256": "d132a0301c07282f3158c9b7135ce75560aa07682f83bd5ecb53a93578bf0557"
+      }
+    }
+  ],
   "app": {
-    "size": 1163216,
-    "sha256": "3478821a4108bb18cbce41ebc79ff1cc431b7b58e13011ca6ad4960a7ff24421"
+    "size": 1206800,
+    "sha256": "9139571bfb1976147a0bd069e6a78bf8b89d8da39f55a01d7fd5ca8e75e3ebf7"
   },
   "table": {
     "size": 3072,
     "sha256": "c6dafc359cbd6282da8e04bfe5c7aac23f5a22a8ab49941491fcb332e9929c0e"
   },
   "left": {
-    "size": 281236,
-    "sha256": "2027a88b94b4a79a763c1170864fb4b94f2eb77622427790575a6de021bc2664"
+    "size": 281612,
+    "sha256": "7ff9d998339cacc143a224c6508b8b83e90f7fc9733a07a809c28e98ed7dccf7"
   },
   "right": {
-    "size": 281244,
-    "sha256": "3bd7138798f09d055208b0307c7cfbe81fafca23f1d07fe0fc636d31a0180941"
+    "size": 281620,
+    "sha256": "5436e345e7ffaf608a8de225fcc1e99f0a021caa1ad7cd8d8004f6d558482b1a"
+  },
+  "profiles": {
+    "size": 6738680,
+    "sha256": "a811cd4da17e5997f3bea3fc4b5f35939c81465f7d492c4bf00482d96e581533"
   },
   "known": [
     "c910de882f20687a8f24394f5e8859819fe78e01d24234063ee639457a89a859",
     "0dec3e38abdf68c7a1b9bbe7374d86f9404248a754f996e9ec700c95b06cc503",
-    "3478821a4108bb18cbce41ebc79ff1cc431b7b58e13011ca6ad4960a7ff24421"
+    "3478821a4108bb18cbce41ebc79ff1cc431b7b58e13011ca6ad4960a7ff24421",
+    "9139571bfb1976147a0bd069e6a78bf8b89d8da39f55a01d7fd5ca8e75e3ebf7"
   ]
 }

@@ -1,0 +1,9 @@
+ESC Q W E R T Y U I O P BSLH
+TAB A S D F G H J K L SEMI SQT
+LSHFT Z X C V B LSHFT LSHFT MO:1 LSHFT N M COMMA DOT FSLH RCTRL
+LGUI DEL RET SPACE ESC RET SPACE TAB BSPC RALT
+
+. . . . . . . . . . . .
+. . . . . . . . . . . .
+. . . . . . . . . . . . . . . .
+. . . . . . . . . .

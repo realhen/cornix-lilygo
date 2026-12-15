@@ -1,0 +1,208 @@
+--- a/rmk/src/split/mod.rs
++++ b/rmk/src/split/mod.rs
+@@ -10,6 +10,8 @@
+ pub mod ble;
+ pub mod central;
+ pub mod model;
++#[cfg(feature = "split_usb_receiver")]
++pub(crate) mod defaults;
+ #[cfg(feature = "dfu_split")]
+ pub(crate) mod dfu;
+ /// Common abstraction layer of split driver
+--- a/rmk/src/host/via/vial.rs
++++ b/rmk/src/host/via/vial.rs
+@@ -20,21 +20,30 @@
+     // report.output_data[0] == 0xFE -> vial commands
+     let vial_command = report.output_data[1].into();
+     debug!("Received vial command: {:?}", vial_command);
++    #[cfg(feature = "split_usb_receiver")]
++    let id = if matches!(vial_command, VialCommand::GetKeyboardId) {
++        crate::split::defaults::identify()
++    } else { 0 };
++    let definition = vial_config.vial_keyboard_def;
++    #[cfg(feature = "split_usb_receiver")]
++    let definition = crate::split::defaults::definition(definition);
+     match vial_command {
+         VialCommand::GetKeyboardId => {
+             // Returns vial protocol version + vial keyboard id
+             LittleEndian::write_u32(&mut report.input_data[0..4], VIAL_PROTOCOL_VERSION);
+             report.input_data[4..12].clone_from_slice(vial_config.vial_keyboard_id);
++            #[cfg(feature = "split_usb_receiver")]
++            { report.input_data[11] = id; }
+             debug!("Vial return: {:?}", report.input_data);
+         }
+         VialCommand::GetSize => {
+-            LittleEndian::write_u32(&mut report.input_data[0..4], vial_config.vial_keyboard_def.len() as u32);
++            LittleEndian::write_u32(&mut report.input_data[0..4], definition.len() as u32);
+         }
+         VialCommand::GetKeyboardDef => {
+             let page = LittleEndian::read_u16(&report.output_data[2..4]) as usize;
+             let start = page * VIAL_EP_SIZE;
+             let mut end = start + VIAL_EP_SIZE;
+-            let vial_keyboard_def = &vial_config.vial_keyboard_def;
++            let vial_keyboard_def = definition;
+             if end < start || start >= vial_keyboard_def.len() {
+                 return;
+             }
+--- a/rmk/src/keymap/mod.rs
++++ b/rmk/src/keymap/mod.rs
+@@ -321,12 +321,18 @@
+                     warn!("Key position ({}, {}) out of range on layer {}", row, col, layer_num);
+                     return KeyAction::No;
+                 }
+-                self.layers[self.layer_index(layer_num, row, col)]
++                let idx = self.layer_index(layer_num, row, col);
++                #[cfg(feature = "split_usb_receiver")]
++                return crate::split::defaults::key(idx, self.layers[idx]);
++                #[cfg(not(feature = "split_usb_receiver"))]
++                self.layers[idx]
+             }
+             KeyboardEventSource::RotaryEncoder(encoder_pos) => {
+                 if encoder_pos.direction != Direction::None {
+                     let idx = self.encoder_index(layer_num, encoder_pos.id as usize);
+                     if let Some(encoder_action) = self.encoders.get(idx) {
++                        #[cfg(feature = "split_usb_receiver")]
++                        let encoder_action = crate::split::defaults::encoder(idx, *encoder_action);
+                         return match encoder_pos.direction {
+                             Direction::Clockwise => encoder_action.clockwise,
+                             Direction::CounterClockwise => encoder_action.counter_clockwise,
+@@ -980,6 +986,9 @@
+     pub(crate) fn get_action_by_flat_index(&self, index: usize) -> KeyAction {
+         let inner = self.inner.borrow();
+         if index < inner.layers.len() {
++            #[cfg(feature = "split_usb_receiver")]
++            return crate::split::defaults::key(index, inner.layers[index]);
++            #[cfg(not(feature = "split_usb_receiver"))]
+             inner.layers[index]
+         } else {
+             KeyAction::No
+@@ -993,7 +1002,10 @@
+     pub(crate) fn get_encoder_action(&self, layer: usize, id: usize) -> Option<EncoderAction> {
+         let inner = self.inner.borrow();
+         let idx = inner.encoder_index(layer, id);
+-        inner.encoders.get(idx).copied()
++        let action = inner.encoders.get(idx).copied()?;
++        #[cfg(feature = "split_usb_receiver")]
++        let action = crate::split::defaults::encoder(idx, action);
++        Some(action)
+     }
+
+     pub(crate) fn set_encoder_direction(
+--- a/rmk/src/keymap/storage.rs
++++ b/rmk/src/keymap/storage.rs
+@@ -22,6 +22,8 @@
+             (StorageKey::Keymap { layer, row, col }, StorageValue::KeyAction(action)) => {
+                 let layer = layer as usize;
+                 let Some((row,col)) = crate::storage::schema::logical(row,col) else { return };
++                #[cfg(feature = "split_usb_receiver")]
++                if crate::split::defaults::set_key(layer as u8,row,col,action) { return; }
+                 let row = row as usize;
+                 let col = col as usize;
+                 if layer < NUM_LAYER && row < ROW && col < COL {
+@@ -29,6 +31,8 @@
+                 }
+             }
+             (StorageKey::Encoder { layer, idx }, StorageValue::EncoderAction(action)) => {
++                #[cfg(feature = "split_usb_receiver")]
++                if crate::split::defaults::set_encoder(layer,idx,action) { return; }
+                 let idx = idx as usize;
+                 let layer = layer as usize;
+                 if layer < NUM_LAYER && idx < NUM_ENCODER {
+--- a/rmk/src/host/context.rs
++++ b/rmk/src/host/context.rs
+@@ -53,8 +53,17 @@
+     }
+
+     pub async fn set_action(&self, layer: u8, row: u8, col: u8, action: KeyAction) -> Result<(), ()> {
+-        self.keymap
+-            .set_action_at(KeyboardEventSource::key_pos(col, row), layer as usize, action);
++        let (rows, cols, layers) = self.keymap_dimensions();
++        if row as usize >= rows || col as usize >= cols || layer as usize >= layers { return Err(()); }
++        #[cfg(feature = "split_usb_receiver")]
++        let layer = crate::split::defaults::storage_layer(layer)?;
++        #[cfg(feature = "split_usb_receiver")]
++        let profile = crate::split::defaults::set_key(layer, row, col, action);
++        #[cfg(not(feature = "split_usb_receiver"))]
++        let profile = false;
++        if !profile {
++            self.keymap.set_action_at(KeyboardEventSource::key_pos(col, row), layer as usize, action);
++        }
+         #[cfg(feature = "storage")]
+         store(StorageItem::Keymap {
+             layer,
+@@ -83,6 +92,14 @@
+         clockwise: bool,
+         action: KeyAction,
+     ) -> Result<(), ()> {
++        #[cfg(feature = "split_usb_receiver")]
++        {
++            let mut pair = self.get_encoder(layer, idx).ok_or(())?;
++            if clockwise { pair.clockwise = action; } else { pair.counter_clockwise = action; }
++            return self.set_encoder(layer, idx, pair).await;
++        }
++        #[cfg(not(feature = "split_usb_receiver"))]
++        {
+         let updated = self
+             .keymap
+             .set_encoder_direction(layer as usize, idx as usize, clockwise, action);
+@@ -98,12 +115,20 @@
+         #[cfg(not(feature = "storage"))]
+         let _ = updated;
+         Ok(())
++        }
+     }
+
+     /// Write both encoder directions in one synchronous RAM update, then persist
+     /// once.
+     pub async fn set_encoder(&self, layer: u8, idx: u8, action: EncoderAction) -> Result<(), ()> {
+-        let written = self.keymap.set_encoder(layer as usize, idx as usize, action);
++        if idx as usize >= self.num_encoders() || layer as usize >= self.keymap_dimensions().2 { return Err(()); }
++        #[cfg(feature = "split_usb_receiver")]
++        let layer = crate::split::defaults::storage_layer(layer)?;
++        #[cfg(feature = "split_usb_receiver")]
++        let profile = crate::split::defaults::set_encoder(layer, idx, action);
++        #[cfg(not(feature = "split_usb_receiver"))]
++        let profile = false;
++        let written = profile || self.keymap.set_encoder(layer as usize, idx as usize, action);
+         #[cfg(feature = "storage")]
+         if written {
+             store(StorageItem::Encoder { layer, idx, action }).await?;
+--- a/rmk/src/host/via/mod.rs
++++ b/rmk/src/host/via/mod.rs
+@@ -1,4 +1,4 @@
+-use byteorder::{BigEndian, ByteOrder, LittleEndian};
++use byteorder::{BigEndian, ByteOrder};
+ use embassy_time::Instant;
+ use embedded_io_async::{Read, Write};
+ use rmk_types::protocol::vial::{VIA_FIRMWARE_VERSION, VIA_PROTOCOL_VERSION, ViaCommand, ViaKeyboardInfo};
+@@ -282,6 +282,10 @@
+                 // size <= 28
+                 let size = report.output_data[3];
++                if size > 28 || (size & 1) != 0 || (offset & 1) != 0 {
++                    report.input_data[0] = 0xff;
++                    return;
++                }
+                 debug!("Getting keymap buffer, offset: {}, size: {}", offset, size);
+                 let mut idx = 4;
+                 let start = (offset / 2) as usize;
+                 let count = (size / 2) as usize;
+@@ -299,10 +299,16 @@
+                 let size = report.output_data[3];
+                 let mut idx = 4;
+                 let (rows, cols, _) = self.ctx.keymap_dimensions();
+-                for i in 0..(size as usize) {
+-                    let via_keycode = LittleEndian::read_u16(&report.output_data[idx..idx + 2]);
++                // VIA specifies byte offsets, byte sizes and big-endian keycodes.
++                let limit = rows * cols * self.ctx.keymap_dimensions().2 * 2;
++                if size > 28 || (size & 1) != 0 || (offset & 1) != 0 || offset as usize + size as usize > limit {
++                    report.input_data[0] = 0xff;
++                    return;
++                }
++                for i in 0..(size as usize / 2) {
++                    let via_keycode = BigEndian::read_u16(&report.output_data[idx..idx + 2]);
+                     let action = from_via_keycode(via_keycode);
+-                    let flat_index = offset as usize + i;
++                    let flat_index = offset as usize / 2 + i;
+                     let (layer, in_layer) = (flat_index / (rows * cols), flat_index % (rows * cols));
+                     let _ = self
+                         .ctx

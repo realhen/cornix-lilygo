@@ -1,0 +1,23 @@
+GRAVE N1 N2 N3 N4 N5 N6 N7 N8 N9 N0 DEL
+TAB Q W E R T Y U I O P BSPC
+LCTRL A S D F G H J K L SEMI SQT
+LSHFT Z X C V B LBKT RBKT N M COMMA PERIOD SLASH RET
+MO:3 ESC LALT LGUI LANG2 MO:1 SPACE SPACE MO:2 LANG1 LEFT DOWN UP RIGHT
+
+. . . . . . . . . . . .
+TILDE EXCL AT HASH DLLR PRCNT CARET AMPS ASTRK LPAR RPAR .
+. . . . . . . UNDER PLUS LBRC RBRC PIPE
+. . . . . . LPAR RPAR . . . HOME END .
+. . . . . . . . . . . . . .
+
+. . . . . . . . . . . .
+GRAVE N1 N2 N3 N4 N5 N6 N7 N8 N9 N0 DEL
+. F1 F2 F3 F4 F5 F6 MINUS EQUAL LBKT RBKT BSLH
+. F7 F8 F9 F10 F11 . . F12 . PSCRN PG_DN PG_UP .
+. . . . . . . . . . C_NEXT C_VOL_DN C_VOL_UP C_PP
+
+GRAVE EXCL AT HASH DLLR PRCNT CARET AMPS ASTRK LPAR RPAR .
+. . . . . . . . . . . .
+. . . . . . . . . . . .
+. . . . . . LBRC RBRC . . . . . .
+. . . . . . . . . . . . . .

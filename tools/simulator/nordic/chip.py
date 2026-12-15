@@ -1,4 +1,4 @@
-"""Cortex-M4 execution model for a provisioned Cornix UF2. Synthetic clocks and I/O only."""
+"""Cortex-M4 execution model for a provisioned nRF52840 UF2. Synthetic clocks and I/O only."""
 
 import hashlib
 import json
@@ -183,10 +183,14 @@ class CPU:
         u.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self.io, begin=0x40000000, end=0x50001FFF)
         u.hook_add(UC_HOOK_MEM_WRITE, self.system, begin=0xE000E000, end=0xE000FFFF)
         u.hook_add(UC_HOOK_MEM_INVALID, self.fault)
-        matrix = tomllib.loads((FW / "keyboard.toml").read_text())["split"]["peripheral"][side][
-            "matrix"
-        ]
-        self.rows, self.cols = ([pin(p) for p in matrix[k + "_pins"]] for k in ["row", "col"])
+        half = tomllib.loads((FW / "keyboard.toml").read_text())["split"]["peripheral"][side]
+        matrix = half["matrix"]
+        self.vddh = half["battery"]["battery_adc_pin"] == "vddh"
+        self.direct = matrix.get("direct_pins")
+        if self.direct:
+            assert matrix["direct_pin_low_active"]
+        else:
+            self.rows, self.cols = ([pin(p) for p in matrix[k + "_pins"]] for k in ["row", "col"])
         self.keys = set()
         self.out = [0, 0]
         self.latch = [0, 0]
@@ -252,7 +256,7 @@ class CPU:
                 ptr = self.r(ADC + 0x62C)
                 self.log("ADC samples", n, "ptr valid", 0x20000000 <= ptr < 0x20040000)
                 if ptr and 0 < n < 500:
-                    u.mem_write(ptr, struct.pack("<H", 3290 - 10 * self.side) * n)
+                    u.mem_write(ptr, struct.pack("<H", (923 - 3 * self.side) if self.vddh else (3290 - 10 * self.side)) * n)
                     self.w(ADC + 0x634, n)
 
     def inputs(self):
@@ -263,6 +267,9 @@ class CPU:
                 val |= 1 << n
         out = self.out[0] | (self.out[1] << 32)
         for r, c in self.keys:
+            if self.direct:
+                val &= ~(1 << pin(self.direct[r][c]))
+                continue
             row, col = self.rows[r], self.cols[c]
             if out >> col & 1:
                 val |= 1 << row

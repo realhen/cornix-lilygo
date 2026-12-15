@@ -6,7 +6,7 @@ import {bundledImages} from './images.mjs';
 import {existsSync,readFileSync as read} from 'node:fs';
 import {build} from 'esbuild';
 import assert from 'node:assert/strict';
-import {identity,ID,SIZE,APP,sha,TABLE,SLOTS,META} from './core.mjs';
+import {identity,halfImage,ID,SIZE,APP,sha,TABLE,SLOTS,META} from './core.mjs';
 
 const dir='docs/update/';
 const {manifest,image}=bundledImages(dir);
@@ -105,7 +105,7 @@ try {
   const result=await build({entryPoints:['installer/ui.mjs'],bundle:true,write:false,
     plugins:[{name:'fake',setup(b){
       b.onLoad({filter:/serial\.mjs$/},()=>({contents:stub,resolveDir:process.cwd()+'/installer'}));
-      b.onResolve({filter:/^\.\/(left|right)\.img$/},args=>({path:args.path.slice(2,-4),namespace:'published'}));
+      b.onResolve({filter:/^\.\/(left|right|profiles)\.img$/},args=>({path:args.path.slice(2,-4),namespace:'published'}));
       b.onLoad({filter:/.*/,namespace:'published'},args=>({contents:image(args.path),loader:'binary'}));
       b.onResolve({filter:/\.img$/},args=>{
         const name=args.path.slice(2,-4);
@@ -224,6 +224,21 @@ try {
 
   }
   await page.click('#halves summary');
+  assert(await page.isHidden('#pair'));
+  assert.equal(await page.locator('#board option').count(),manifest.keyboards.length+1);
+  await page.selectOption('#board','lily58');
+  assert(await page.isHidden('#flashLeft') && await page.isHidden('#flashRight'));
+  const board=manifest.keyboards.find(b=>b.name==='lily58');
+  for(const [side,name] of ['left','right'].entries()){
+    const saved=await download('#'+name);
+    assert.equal(saved.suggestedFilename(),'lily58-'+name+'-v'+manifest.halfVersion+'.uf2');
+    const {offset,size}=board[name];
+    const template=new Uint8Array(image('profiles').subarray(offset,offset+size));
+    const delivered=read(await saved.path());
+    if(!legacy)assert.deepEqual(delivered,Buffer.from(halfImage(template,bytes.slice(ID,ID+4096),side)));
+  }
+  console.log('PASS profile selection and both private Lily58 UF2s');
+  await page.selectOption('#board','cornix');
   const downloads=[];
   for(const name of ['left','right']) {
     const saved=await download('#'+name);

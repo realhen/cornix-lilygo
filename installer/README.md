@@ -1,6 +1,30 @@
-# Browser updates for the standard Cornix LP receiver
+# Firmware for split keyboards and the LilyGO T-Dongle S3
 
-[Open the installer](https://realhen.github.io/esp32-rmk-dongle/update/) in desktop Chrome or Edge with Web Serial enabled. You can also choose **Firmware** on the dashboard. The installer comes with the release, its flashing library and both half templates. It does not require a previous computer, a local build or a private file for the first migration.
+[Open the installer](https://realhen.github.io/esp32-rmk-dongle/update/) in desktop Chrome or Edge with Web Serial enabled. You can also choose **Firmware** on the dashboard. The installer comes with the release, its flashing library and the keyboard templates. It does not require a previous computer, a local build or a private file for the first migration.
+
+## New keyboard and receiver
+
+Receiver v1.2.0 uses one application for all 13 [profiles](../tools/dongle/keyboard_profiles/SOURCES.md). The **half images are hardware specific**. Pick the exact PCB, MCU, wiring and bootloader. For example, `lily58` means the catalog Lily58 shield with nice!nano v2 controllers. Aurora Lily58 has a separate profile. The nRF52840 application starts at `0x1000`, uses no resident SoftDevice and reserves `0x98000–0x9ffff` for settings. An incompatible board or bootloader needs a separate port.
+
+**First provisioning for an empty, compatible receiver only.** This is an offline step using Node 22 and the [verified PlatformIO bootloader](../BUILD.md). For an existing receiver use the updater below. Do not overwrite an existing identity with a new kit. A factory or used board with unknown data needs a full backup and a reviewed migration before installation.
+
+```sh
+pio run -d bootloader
+node installer/new-set.mjs lily58 bootloader/.pio/build/T-Dongle-S3/bootloader.bin /absolute/private/path/lily58-set
+```
+
+Choose a new directory outside Git. Keep the entire set private. The tool generates fresh addresses and independent side keys on your computer, checks the public image hashes and creates files only. Check `SHA256SUMS` before use. On an empty 16 MiB LilyGO, verify the board identity and flash size and use the four file offsets below with esptool. Verify each readback before starting the receiver. The full backup and [board checks](../BUILD.md) still apply. Never mass erase a board to make it eligible.
+
+| File | Flash offset | Purpose |
+|---|---|---|
+| `0x0.bin` | `0x0` | Pinned ESP32-S3 bootloader |
+| `0x8000.bin` | `0x8000` | Partition table |
+| `0x10000.bin` | `0x10000` | Common receiver application |
+| `0xe7f000.bin` | `0xe7f000` | Private identity for this pair |
+
+Copy `lily58-left.uf2` and `lily58-right.uf2` to their corresponding UF2 boot drives one at a time. Switch both halves on and start the LilyGO normally. Without any enrolled sides it looks for the two provisioned halves for 30 seconds. Authentication is required. Hold BOOT for three seconds to retry, including if only one side enrolled. Check for **LILY58**, both links and cross-half Shift. The receiver does not auto-select arbitrary nearby keyboards.
+
+Wait for the model name on the LilyGO, disconnect the dashboard and open Vial.rocks. Q and W unlock the layout. If you opened Vial before a half connected or changed models, reconnect Vial to reload the definition. Each profile has its own Vial ID, [physical layout and defaults](../tools/dongle/keyboard_profiles/DEFAULTS.md). The underlying matrix remains 10 × 9. Key and encoder overrides are stored by model. Macros, combos and behavior settings are shared. Earlier Cornix key overrides keep their original storage coordinates. Export before updating and do not import a layout for a different matrix without converting it.
 
 ## Choose an update path
 
@@ -36,7 +60,7 @@ In Full backup mode, verify a fresh backup before choosing **Install update**. T
 
 The v1.1 browser installer keeps the existing factory image at `0x10000`. The first slot upgrade requires erased space from `0x310000` through `0x911fff`. It adds two 3 MiB slots and two independent selection sectors. The updater verifies the inactive image before writing a NEW selection. Never unplug during a write. The partition table itself has one copy, so an interrupted table write still requires manual recovery.
 
-After **Trial written and verified**, reconnect normally without BOOT. Allow at least ten seconds on a working USB data port. The bootloader marks the image pending. The receiver confirms its own mapped slot once storage is available and USB has stayed configured for three seconds. The halves can be off. Replug normally a second time to verify persistence and check the version, both links, cross-half Shift and Vial. Existing power-reporting halves need no update. The half templates remain v1.0.0.
+After **Trial written and verified**, reconnect normally without BOOT. Allow at least ten seconds on a working USB data port. The bootloader marks the image pending. The receiver confirms its own mapped slot once storage is available and USB has stayed configured for three seconds. The halves can be off. Replug normally a second time to verify persistence and check the version, both links, cross-half Shift and Vial. Existing power-reporting halves need no update. The new profile-reporting halves are v1.1.0. Update the receiver before installing them.
 
 An unconfirmed trial is abandoned on the **next reset**. If USB never appears, replug normally again. The previous confirmed slot or original factory app should start. The original app may lack history support under the new table. A program that hangs needs a reset. A fault after confirmation, a radio problem, a broken display or a half update still needs manual diagnosis. The [ESP-IDF rollback protocol](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html) applies to the receiver only.
 
@@ -48,7 +72,13 @@ If a read stops before writing, no flash changes were made during that attempt. 
 
 ## Halves
 
-Updating the halves is optional. Choose **Full backup & update**. Keep the current LilyGO connected in BOOT mode and expand **Update Cornix halves**. Use standard Cornix LP nRF52840 halves with the expected 0x1000 application start and a verified backup. Keep your earlier UF2s for rollback. The encrypted receiver backup covers the LilyGO only.
+Choose **Full backup & update** with the updated receiver connected in BOOT mode. Expand **Keyboard halves** and choose the exact keyboard. This reuses the receiver’s existing identity. Keep only one physical pair with those credentials. If changing keyboards permanently, retire the old pair or provision a separate set. Never share UF2 files.
+
+For nice!nano v2 profiles use **Download left UF2** and **Download right UF2** and drag each to the matching boot drive. Check the controller and side yourself. The browser cannot infer a shield or side from a generic boot drive.
+
+### Direct drive writes for Cornix LP
+
+Only the Cornix bootloader has a supported drive and pairing check.
 
 1. Connect **one half** over USB and double-tap its reset button.
 2. Click **Flash left** or **Flash right** and select the root of the mounted **cornix** drive. Grant read and write access. Never select a folder containing backup copies.

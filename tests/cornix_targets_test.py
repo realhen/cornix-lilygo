@@ -52,7 +52,16 @@ class CornixTargets(unittest.TestCase):
 
     def test_vial_matches_physical_positions_and_knob_directions(self):
         vial = json.loads((RECEIVER / "vial.json").read_text())
-        self.assertEqual(vial, json.loads((HALVES / "vial.json").read_text()))
+        physical = json.loads((HALVES / "vial.json").read_text())
+        if (BASE.parent / ".upstream/catalog.json").is_file():
+            self.assertEqual(vial["matrix"], {"rows": 10, "cols": 9})
+            positions = [k for row in vial["layouts"]["keymap"] for k in row
+                         if isinstance(k, str) and "\n" not in k]
+            self.assertCountEqual(positions, [f"{r},{c}" for r in range(10) for c in range(9)])
+            self.assertEqual(vial["name"], "RMK USB")
+            vial = physical
+        else:
+            self.assertEqual(vial, physical)
         self.assertEqual(vial["matrix"], {"rows": 8, "cols": 7})
         keys = re.findall(r"\((\d+,\d+)\)", self.receiver["layout"]["map"])
         self.assertEqual(len(set(keys)), 50)
