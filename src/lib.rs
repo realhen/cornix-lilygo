@@ -135,30 +135,54 @@ fn number(line: &mut [u8; 25], mut pos: usize, value: u8) -> usize {
     pos + 1
 }
 
-/// A press must start after boot and can fire only once before release.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ButtonAction {
+    NextTheme,
+    Pair,
+}
+
+/// Ignore BOOT held during startup. A tap ends on release and a long hold
+/// fires once while pressed. Releasing an interrupted pairing hold does neither.
 #[derive(Default)]
 pub struct PairButton {
     armed: bool,
     down_at_ms: Option<u64>,
+    released_at_ms: Option<u64>,
 }
 
 impl PairButton {
-    pub fn holding(&self) -> bool {
-        self.armed && self.down_at_ms.is_some()
+    const TAP_LIMIT_MS: u64 = 600;
+
+    pub fn pairing_prompt(&self, now_ms: u64) -> bool {
+        self.armed
+            && self
+                .down_at_ms
+                .is_some_and(|start| now_ms.saturating_sub(start) >= Self::TAP_LIMIT_MS)
     }
 
-    pub fn observe(&mut self, low: bool, now_ms: u64) -> bool {
+    pub fn observe(&mut self, low: bool, now_ms: u64) -> Option<ButtonAction> {
         if !low {
             self.armed = true;
-            self.down_at_ms = None;
+            if let Some(start) = self.down_at_ms.take() {
+                self.released_at_ms = Some(now_ms);
+                if now_ms.saturating_sub(start) < Self::TAP_LIMIT_MS {
+                    return Some(ButtonAction::NextTheme);
+                }
+            }
         } else if self.armed {
+            if self
+                .released_at_ms
+                .is_some_and(|end| now_ms.saturating_sub(end) < 80)
+            {
+                return None;
+            }
             let start = *self.down_at_ms.get_or_insert(now_ms);
             if now_ms.saturating_sub(start) >= 3000 {
                 self.armed = false;
-                return true;
+                return Some(ButtonAction::Pair);
             }
         }
-        false
+        None
     }
 }
 
@@ -281,20 +305,40 @@ mod tests {
     #[test]
     fn pairing_requires_a_full_press_after_boot_and_fires_once() {
         let mut b = PairButton::default();
-        assert!(!b.observe(true, 0));
-        assert!(!b.observe(true, 4000));
-        assert!(!b.observe(false, 5000));
-        assert!(!b.observe(true, 6000));
-        assert!(!b.observe(false, 7000));
-        assert!(!b.observe(true, 7300));
-        assert!(b.holding());
-        assert!(!b.observe(true, 10299));
-        assert!(b.observe(true, 10300));
-        assert!(!b.holding());
-        assert!(!b.observe(true, 16000));
-        assert!(!b.observe(false, 16100));
-        assert!(!b.observe(true, 16300));
-        assert!(b.observe(true, 19300));
+        assert_eq!(b.observe(true, 0), None);
+        assert_eq!(b.observe(true, 4000), None);
+        assert_eq!(b.observe(false, 5000), None);
+        assert_eq!(b.observe(true, 6000), None);
+        assert!(b.pairing_prompt(6600));
+        assert_eq!(b.observe(false, 7000), None);
+        assert_eq!(b.observe(true, 7300), None);
+        assert_eq!(b.observe(true, 10299), None);
+        assert!(b.pairing_prompt(10299));
+        assert_eq!(b.observe(true, 10300), Some(ButtonAction::Pair));
+        assert!(!b.pairing_prompt(10300));
+        assert_eq!(b.observe(true, 16000), None);
+        assert_eq!(b.observe(false, 16100), None);
+        assert_eq!(b.observe(true, 16140), None);
+        assert_eq!(b.observe(false, 16180), None);
+        assert_eq!(b.observe(true, 16300), None);
+        assert_eq!(b.observe(true, 19300), Some(ButtonAction::Pair));
+    }
+
+    #[test]
+    fn short_taps_cycle_once_and_cancelled_holds_never_cycle() {
+        let mut b = PairButton::default();
+        assert_eq!(b.observe(false, 0), None);
+        assert_eq!(b.observe(true, 40), None);
+        assert!(!b.pairing_prompt(80));
+        assert_eq!(b.observe(false, 120), Some(ButtonAction::NextTheme));
+        assert_eq!(b.observe(true, 160), None);
+        assert_eq!(b.observe(false, 200), None);
+        assert_eq!(b.observe(true, 280), None);
+        assert_eq!(b.observe(false, 879), Some(ButtonAction::NextTheme));
+        assert_eq!(b.observe(true, 1000), None);
+        assert_eq!(b.observe(false, 1600), None);
+        assert_eq!(b.observe(true, 1800), None);
+        assert_eq!(b.observe(false, 4799), None);
     }
 
     #[test]

@@ -4,7 +4,7 @@ Use either half of a Cornix LP independently, or both together, through a LilyGO
 
 **[Open the web configurator](https://realhen.github.io/cornix-lilygo/)** · [Build and install](BUILD.md) · [Vial.rocks](https://vial.rocks/)
 
-![Receiver display with both halves connected and with one offline](design/cornix-lilygo-screen-unified.png)
+![Six receiver display themes with battery readings and the sleep countdown](design/lilygo-colorways.png)
 
 ## Getting started
 
@@ -13,6 +13,16 @@ Use either half of a Cornix LP independently, or both together, through a LilyGO
 The dashboard stays blank until it receives a live USB reading. Disconnecting clears the readings and hides the controls. Earlier firmware may support monitoring or the timer alone.
 
 **Starting from a stock keyboard?** This is experimental, independent firmware for the **standard LilyGO T-Dongle S3 with a 160×80 display and 16 MiB flash** and two **Cornix LP nRF52840** halves with compatible UF2 bootloaders. It replaces the original direct Bluetooth mode. The receiver cannot collect split events from stock halves. Read [the hardware checks, backup steps and build guide](BUILD.md) before flashing. You need your own private set of three matching applications. There is no universal firmware download.
+
+## Display and BOOT button
+
+With the LilyGO already running, **tap BOOT** to cycle through Glacier, Solar, Orchid, Paper, Carbon and Classic. Glacier is the default. The color changes on release. Wait two seconds after your last tap before unplugging so the receiver can save your choice.
+
+**Hold BOOT for three seconds** to pair. Release when **PAIRING** appears. If you see **HOLD TO PAIR** and let go early, the theme stays the same. Holding BOOT while plugging in the LilyGO enters the bootloader.
+
+When at least one half is ready, a ring and **MM:SS** countdown appear beside the layer. They follow the saved dashboard sleep timer even with the browser closed. The last 30 seconds use the theme’s warning color. Typing resets the countdown. Pairing prompts and **SLEEP** take priority over the timer.
+
+This display update only changes the receiver. For an existing compatible encrypted set, reuse the original private addresses and bonds and follow the [upgrade checks](BUILD.md#security-and-recovery).
 
 ## Bluetooth profiles
 
