@@ -2,6 +2,7 @@
 from pathlib import Path
 from generate import generate, replace, require
 from positions import virtual, physical, translate
+from models import patch_receiver
 
 HERE=Path(__file__).parent
 ROOT_TAG=b'RMK-USB-RX-V002!'
@@ -62,7 +63,6 @@ def receiver(tree):
     meta['unlock']=[[1,1],[1,2]]
     replace(tree/'firmware/receiver/keyboard.toml','unlock_keys = [[0, 0], [0, 1]]','unlock_keys = [[1, 1], [1, 2]]')
     core=tree/'src/lib.rs'
-    replace(core,'b"RMK USB"','b"CORNIX LP"')
     replace(core,'if now_ms.saturating_sub(start) >= 3000','if now_ms.saturating_sub(start) >= 5000')
     replace(core,'    pub fn pairing_prompt(','''    pub fn remaining(&self, now: u64) -> u8 {
         let elapsed = now.saturating_sub(self.down_at_ms.unwrap_or(now));
@@ -109,6 +109,7 @@ def receiver(tree):
            '                    bench::change(id, |link| link.enter(Stage::Discovery));','')
     replace(central,'match select(manager, setup_limit).await {','match select(manager, select(setup_limit,STOP[id].wait())).await {')
     replace(central,'Either::Second(()) => (Ok(()), 4),','Either::Second(_) => (Ok(()), 4),')
+    patch_receiver(tree,rmk,screen)
     # Restrict scan notifications to this receiver's hint. Only encrypted proof authorizes input.
     replace(central,'            PERIPHERAL_FOUND.signal((id, addr));',
             '''            if id != super::security::advert_id(id & 1) { continue; }

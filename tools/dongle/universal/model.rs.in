@@ -1,0 +1,50 @@
+// Labels are chosen locally. Advertisements and untrusted strings never reach the LCD.
+use core::sync::atomic::{AtomicU8, Ordering};
+
+const NEUTRAL: [u8; 9] = *b"RMK USB  ";
+
+fn label(id: u8) -> [u8; 9] {
+    match id {
+@LABELS@
+        _ => NEUTRAL,
+    }
+}
+
+pub static MODELS: Models = Models::new();
+
+pub struct Models([AtomicU8; 2]);
+
+impl Models {
+    pub const fn new() -> Self {
+        Self([const { AtomicU8::new(0) }; 2])
+    }
+
+    pub(crate) fn report(&self, side: usize, id: u8) {
+        if let Some(slot) = self.0.get(side) {
+            slot.store(id, Ordering::Relaxed);
+        }
+    }
+
+    pub(crate) fn clear(&self, side: usize) {
+        self.report(side, 0);
+    }
+
+    pub fn render(&self, header: &mut [u8; 25], ready: u8) {
+        let mut selected = 0;
+        for (side, slot) in self.0.iter().enumerate() {
+            if ready & (1 << side) == 0 {
+                continue;
+            }
+            let id = slot.load(Ordering::Relaxed);
+            if id == 0 {
+                continue;
+            }
+            if selected != 0 && selected != id {
+                selected = 0;
+                break;
+            }
+            selected = id;
+        }
+        header[..9].copy_from_slice(&label(selected));
+    }
+}

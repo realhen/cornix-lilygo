@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import tomllib
 from dongle import (BASE, HERE, MODELS, digest, identities, seed_at, require, ROOT_TAG, HALF_TAG)
 from receiver import storage_mapping
+from models import MODEL_IDS, title_source
 from generate import check, make_layout
 from positions import virtual, translate, physical, rust_map, LEFT, RIGHT
 
@@ -49,12 +50,24 @@ def run_tests(source):
     require((rows,cols)==(10,9),'Vial dimensions')
     _,vial,_=make_layout(layout)
     require(vial['matrix']=={'rows':10,'cols':9},'Vial matrix')
-    suites=[]
+    suites=["pub mod model {"+title_source()+"}"]
     total=0
     for n,model in enumerate(MODELS):
         desc=physical(model,cornix)
         tables=translate(desc)
-        cases=['assert_eq!(universal_position(2,0,0),None);']
+        cases=['assert_eq!(universal_position(2,0,0),None);', f"""
+            let models = super::model::Models::new();
+            let mut header = *b"RMK USB            USB OK";
+            for side in 0..2 {{
+                models.report(side, {MODEL_IDS[model]});
+                models.render(&mut header, 1 << side);
+                assert_eq!(&header[..9], b"{desc[0]:<9}");
+                assert_eq!(&header[19..], b"USB OK");
+                models.clear(side);
+                models.render(&mut header, 1 << side);
+                assert_eq!(&header[..9], b"RMK USB  ");
+            }}
+        """]
         for side,table in enumerate(tables):
             seen=set()
             lookup=' '.join((LEFT,RIGHT)[side]).split()
@@ -129,6 +142,8 @@ def private_check(owner,rx,pairs):
     require(seed not in app and app.count(ROOT_TAG+b'KBD2'+root)==1,'Receiver key')
     require((rx/'source/.upstream/rmk/rmk/src/split/ble/selection.rs').read_bytes()==
             (HERE/'selection.rs').read_bytes(),'Different slot logic')
+    require((rx/'source/.upstream/rmk/rmk/src/split/model.rs').read_text()==title_source(),
+            'Receiver model catalog mismatch')
     require((rx/'identity/addresses.private').read_bytes()==b''.join(addresses[:3]),'Receiver address file')
     board=tomllib.loads((rx/'source/firmware/receiver/keyboard.toml').read_text())
     require(board['split']['central']['ble_addr']==list(addresses[0]),'Wrong central address')
@@ -149,6 +164,11 @@ def private_check(owner,rx,pairs):
         used.add(addresses[1])
         require((directory/'identity/addresses.private').read_bytes()==b''.join(addresses),'Pair address file')
         desc=physical(meta['model'],(directory/'source/firmware/peripherals/keyboard.toml').read_text())
+        sender=(directory/'source/.upstream/rmk/rmk/src/split/peripheral.rs').read_text()
+        code=MODEL_IDS[meta['model']]
+        require(f'SplitMessage::ModelBattery(e, {code})' in sender
+                and f'current_battery_status().into(),{code},)' in ''.join(sender.split()),
+                'Initial or periodic model report mismatch')
         require(translate(desc)==meta['physical_to_virtual'],'Outdated physical mapping')
         for side,name in enumerate(('left','right')):
             uf=(folder/(name+'.uf2')).read_bytes()

@@ -18,6 +18,7 @@ from build import stage, BASE, BOOT, BOOT_HASH
 from generate import generate, require, replace
 from positions import BOARDS, physical, translate, patch_sender, virtual
 from receiver import receiver, ROOT_TAG
+from models import patch_half
 
 MODELS=('cornix',*BOARDS)
 HALF_TAG=b'RMK-USB-NR-V002!'
@@ -94,6 +95,7 @@ def halves(tree,model):
         generate(tree,desc)
     rmk=tree/'.upstream/rmk/rmk/src'
     patch_sender(rmk,tables)
+    patch_half(rmk,model)
     # Retain RMK's short advertising bursts and key-triggered retry when disconnected.
     # The seeking packet identifies a candidate. It can never grant keyboard access.
     path=rmk/'split/ble/peripheral.rs'
