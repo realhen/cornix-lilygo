@@ -73,5 +73,6 @@ On the prototype, the earlier encrypted build passed independent typing on batte
 
 - [Receiver](firmware/receiver) and [keyboard halves](firmware/peripherals) contain the board configurations, hardware drivers and entry points.
 - [Pinned patches](reference) implement split links, enrollment, security, USB recovery, timing, sleep and settings. [Build preparation](scripts/prepare.py) applies them to a verified RMK archive.
+- [Three-device simulator](tools/simulator/README.md) runs both Cornix UF2 applications with the ESP32-S3 simulation build before flashing. It checks typing, a rejected key, a long modifier hold, sleep and wake, the display and Vial.
 - [Host tests](tests) exercise the display, held keys, USB recovery, timing and storage. [Dashboard tests](web/browser_test.py) simulate both sides and WebHID.
 - [Third-party notices](NOTICE.md) credit the Cornix Prospector project, RMK, LilyGO, Embassy, Trouble and the Xtensa runtime. This community project is unaffiliated with the hardware manufacturers.
