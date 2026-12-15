@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
-<title>Cornix LP · Receiver dashboard</title>
+<meta name="description" content="Connect your ESP32 RMK Dongle over USB to check each keyboard half, adjust Bluetooth timing and set the sleep timer.">
+<title>ESP32 RMK Dongle · Receiver dashboard</title>
 <style>
 :root{color-scheme:dark;--bg:#10171b;--paper:#182328;--edge:#334249;--muted:#abbaC0;--ink:#eff5f3;--mint:#86e4c9;--gold:#ffcb7a;--red:#ff9b8c;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
 *{box-sizing:border-box}
@@ -125,7 +126,7 @@ input::file-selector-button{font-size:13px;padding:7px 10px;margin-right:8px}
 </style>
 </head>
 <body><main>
-<header><div class="brand"><h1><svg viewBox="0 0 44 22" aria-hidden="true"><path d="M0 3h5v5H0zm7-2h5v5H7zm7 1h5v5h-5zM0 10h5v5H0zm7-2h5v5H7zm7 1h5v5h-5zm2 7h5v5h-5zM39 3h5v5h-5zm-7-2h5v5h-5zm-7 1h5v5h-5zm14 8h5v5h-5zm-7-2h5v5h-5zm-7 1h5v5h-5zm-2 7h5v5h-5z"/></svg>Cornix LP</h1><span id="mode" class="muted">Disconnected</span></div>
+<header><div class="brand"><h1><svg viewBox="0 0 44 22" aria-hidden="true"><path d="M0 3h5v5H0zm7-2h5v5H7zm7 1h5v5h-5zM0 10h5v5H0zm7-2h5v5H7zm7 1h5v5h-5zm2 7h5v5h-5zM39 3h5v5h-5zm-7-2h5v5h-5zm-7 1h5v5h-5zm14 8h5v5h-5zm-7-2h5v5h-5zm-7 1h5v5h-5zm-2 7h5v5h-5z"/></svg>ESP32 RMK Dongle</h1><span id="mode" class="muted">Disconnected</span></div>
 <div class="actions"><button id="export" disabled hidden>Save report</button><button class="primary" id="connect">Connect via USB</button></div>
 </header>
 <p id="message" role="status" class="warn"></p>
@@ -667,7 +668,7 @@ $('export').onclick=()=>{
   if(!current)return;
   if(session&&Date.now()-session.at>gapLimit){clearLive('Stale');return}
   const url=URL.createObjectURL(new Blob([JSON.stringify(report(current),null,2)],{type:'application/json'}));
-  const a=document.createElement('a');a.href=url;a.download='cornix-'+current.source+'-report.json';a.click();
+  const a=document.createElement('a');a.href=url;a.download='esp32-rmk-dongle-'+current.source+'-report.json';a.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 const again=' Close Vial and other monitors, then reconnect.';
@@ -822,7 +823,7 @@ async function checkApp(bytes){
   requireValue(bytes.length>=288&&bytes.length<=appLimit&&bytes[0]===0xe9&&bytes[1]>0&&bytes[1]<=16&&
     bytes[2]===2&&bytes[3]===0x4f&&view.getUint16(12,true)===9&&bytes[23]===1&&word(32)===0xabcd5432&&
     new TextDecoder().decode(bytes.subarray(80,112)).replace(/\0+$/,'')==='cornix-lilygo-receiver',
-    'Expected the Cornix ESP32-S3 app alone. Merged images and bootloaders are rejected.');
+    'Select the ESP32 RMK Dongle receiver app. Merged images and bootloaders are rejected.');
   // usb_probe shares the package descriptor but lacks the receiver's USB product string.
   const product=new TextEncoder().encode('Cornix Receiver');
   requireValue(bytes.some((b,i)=>b===product[0]&&product.every((c,j)=>bytes[i+j]===c)),

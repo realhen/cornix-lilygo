@@ -17,6 +17,7 @@ bash scripts/build_halves.sh
 python3 scripts/personalize_cornix.py --self-test
 node web/check_release.mjs
 python3 scripts/pages.py --check
+node web/check_pages.mjs
 python3 web/browser_test.py
 python3 web/browser_test.py --pages
 echo 'Build and simulated checks passed. Templates have no usable keys. No hardware was tested.'

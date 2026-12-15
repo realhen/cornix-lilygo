@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-const html = readFileSync(new URL('Cornix-monitor.html', import.meta.url), 'utf8');
+const html = readFileSync(new URL('esp32-rmk-dongle.html', import.meta.url), 'utf8');
 function section(start, stop) {
   const a = html.indexOf(start), b = html.indexOf(stop, a);
   assert(a >= 0 && b > a);

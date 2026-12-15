@@ -12,7 +12,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-PAGE = (HERE / "Cornix-monitor.html").read_text()
+PAGE = (HERE / "esp32-rmk-dongle.html").read_text()
 SETUP = """<script>
 const hid=new EventTarget(), log=[];
 let config=null, balanced=false,fixed=false,minutes=5,writes=0;
@@ -146,6 +146,8 @@ TEST = """<script>
     return {x,t,b,settings:{minutes:5,sleep:x.sleep,policy:2}};
   };
   check(localPage,'trusted local file');
+  check(document.title.startsWith('ESP32 RMK Dongle · ') &&
+    document.querySelector('header h1').textContent.trim()==='ESP32 RMK Dongle','project name');
   await connect('legacy');
   check($('trialState').textContent.includes('unavailable')&&!$('minutes').value,'legacy has no invented timer');
   check(log.join('')==='XTBS'&&session&&!current.trial.last.t&&!current.trial.last.b,'legacy fallback');
@@ -192,7 +194,7 @@ TEST = """<script>
   check(out.verification.verified&&out.source==='live'&&!/packet|serial|firmware|vendorId|keyCode/i.test(JSON.stringify(out)),'aggregate report');
   const oldCreate=URL.createObjectURL,oldClick=HTMLAnchorElement.prototype.click;
   let blob,name;URL.createObjectURL=b=>{blob=b;return 'blob:mock'};HTMLAnchorElement.prototype.click=function(){name=this.download};
-  $('export').click();check(name==='cornix-live-report.json'&&JSON.parse(await blob.text()).verification.verified,'report download');
+  $('export').click();check(name==='esp32-rmk-dongle-live-report.json'&&JSON.parse(await blob.text()).verification.verified,'report download');
   URL.createObjectURL=oldCreate;HTMLAnchorElement.prototype.click=oldClick;
   $('resetTrial').click();check(!current.trial.wake&&!current.trial.idle,'restart check');
   await step('sleep');hide(true);
@@ -373,7 +375,7 @@ for width, height in [(390, 844), (1180, 1024)]:
     with tempfile.TemporaryDirectory() as tmp:
         page = Path(tmp, "sim.html")
         page.write_text(html)
-        url = f"http://127.0.0.1:{server.server_port}/cornix-lilygo/" if hosted else page.as_uri()
+        url = f"http://127.0.0.1:{server.server_port}/esp32-rmk-dongle/" if hosted else page.as_uri()
         run = subprocess.run([CHROME, "--headless", "--disable-background-networking", "--disable-sync",
             "--disable-extensions", "--no-first-run", "--no-default-browser-check", "--disable-component-update",
             "--disable-gpu", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", f"--user-data-dir={tmp}/profile",

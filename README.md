@@ -1,30 +1,39 @@
-# Cornix LP × LilyGO
+# ESP32 RMK Dongle
 
-Use either half of a Cornix LP independently, or both together, through a LilyGO T-Dongle S3. Each half connects directly to the USB receiver over its own encrypted Bluetooth link. The receiver owns the layout, combines modifiers across halves and presents one USB keyboard to the computer.
+Connect a split Bluetooth keyboard to a computer through one USB receiver. Each half has its own encrypted link to the dongle, so either half works independently. The dongle runs RMK, combines key presses across both halves and stores your Vial layout.
 
-**[Open the web configurator](https://realhen.github.io/cornix-lilygo/)** · [Build and install](BUILD.md) · [Vial.rocks](https://vial.rocks/)
+**[Open the configurator](https://realhen.github.io/cornix-lilygo/)** · [Build for Cornix LP](BUILD.md) · [Explore keyboard profiles](tools/dongle/README.md) · [Edit your layout in Vial](https://vial.rocks/)
 
 ![Six receiver display themes with battery readings and the sleep countdown](design/lilygo-colorways.png)
 
-**[Experimental single-keyboard receiver](tools/dongle/README.md)** supports replacing the paired keyboard with a five-second BOOT hold. It uses a separate build command. The standard build below retains its original enrollment process.
+## Choose a build
 
-## Getting started
+Both builds target the **LilyGO T-Dongle S3** with an ESP32-S3, 160×80 display and 16 MiB of flash. Both require matching firmware on the keyboard halves.
 
-**Already running this project's receiver firmware?** Open the [configurator](https://realhen.github.io/cornix-lilygo/) in desktop Chrome or Edge. Close Vial.rocks, select **Connect via USB**, then choose **Cornix Receiver**. Wait for **Live · USB**. Choose a profile, select **Save to receiver** and wait for storage readback and confirmation from both radios. Disconnect before opening Vial.rocks to remap keys, layers, encoders or macros. The dashboard can stay closed during normal use.
+| Build | Keyboard hardware | Pairing |
+|---|---|---|
+| [Standard](BUILD.md) | Cornix LP with nRF52840 controllers | Hold BOOT for three seconds to enroll the provisioned halves. |
+| [Experimental](tools/dongle/README.md) | 13 profiles including Cornix LP, Corne, Lily58 and Sofle | Remembers one keyboard. Hold BOOT for five seconds to clear it and enroll a replacement. |
+
+Check the exact PCB, controller and bootloader before building. Additional profiles have been tested offline. Stock Bluetooth keyboard firmware cannot join the dongle.
+
+## Connect an existing receiver
+
+Open the [configurator](https://realhen.github.io/cornix-lilygo/) in desktop Chrome or Edge. Close Vial.rocks, select **Connect via USB**, then choose **Cornix Receiver**. This is the USB name used by the firmware. The project name change requires no reflash.
+
+Wait for **Live · USB**. Choose a profile, select **Save to receiver** and wait for confirmation from both radios. Disconnect before opening Vial.rocks to remap keys, layers, encoders or macros. You can close the dashboard during normal use.
 
 The dashboard stays blank until it receives a live USB reading. Disconnecting clears the readings and hides the controls. Earlier firmware may support monitoring or the timer alone.
-
-**Starting from a stock keyboard?** This is experimental, independent firmware for the **standard LilyGO T-Dongle S3 with a 160×80 display and 16 MiB flash** and two **Cornix LP nRF52840** halves with compatible UF2 bootloaders. It replaces the original direct Bluetooth mode. The receiver cannot collect split events from stock halves. Read [the hardware checks, backup steps and build guide](BUILD.md) before flashing. You need your own private set of three matching applications. There is no universal firmware download.
 
 ## Display and BOOT button
 
 With the LilyGO already running, **tap BOOT** to cycle through Glacier, Solar, Orchid, Paper, Carbon and Classic. Glacier is the default. The color changes on release. Wait two seconds after your last tap before unplugging so the receiver can save your choice.
 
-**Hold BOOT for three seconds** to pair. Release when **PAIRING** appears. If you see **HOLD TO PAIR** and let go early, the theme stays the same. Holding BOOT while plugging in the LilyGO enters the bootloader.
+For pairing, use the hold time for your build in the table above. Start the hold with the dongle already running. Holding BOOT while plugging in the LilyGO enters the bootloader.
 
 When at least one half is ready, a ring and **MM:SS** countdown appear beside the layer. They follow the saved dashboard sleep timer even with the browser closed. The last 30 seconds use the theme’s warning color. Typing resets the countdown. Pairing prompts and **SLEEP** take priority over the timer.
 
-This display update only changes the receiver. For an existing compatible encrypted set, reuse the original private addresses and bonds and follow the [upgrade checks](BUILD.md#security-and-recovery).
+When updating a standard encrypted set, keep the original private addresses and bonds and follow the [upgrade checks](BUILD.md#security-and-recovery). Switching to the experimental protocol requires a new build for all three devices.
 
 ## Bluetooth profiles
 
@@ -43,7 +52,7 @@ Custom allows 15–30 ms awake, 15–200 ms asleep, 0–499 skips and 2–12 who
 ## Privacy and scope
 
 - The configurator uses WebHID to read status, battery, timing and aggregate input counts. It writes only timing and sleep settings after a save. It does not flash firmware, enroll halves, request key identities or send device data to a server. GitHub Pages serves the static site.
-- WebHID permission is associated with the **realhen.github.io** origin. Disconnect when finished and revoke the permission in browser settings if desired. For local use, download the repository and open [web/Cornix-monitor.html](web/Cornix-monitor.html) on disk. Only the offline version includes the private release checker.
+- WebHID permission is associated with the **realhen.github.io** origin. Disconnect when finished and revoke the permission in browser settings if desired. For local use, download the repository and open [web/esp32-rmk-dongle.html](web/esp32-rmk-dongle.html) on disk. Only the offline version includes the standard Cornix release checker. Existing firmware filenames, USB identifiers and report formats remain compatible.
 - Keep generated firmware, pairing data, layouts and flash backups private. Each side has separate pre-provisioned material. This design depends on a trusted build and USB host. It cannot protect keys copied from readable firmware. [Security and recovery notes](BUILD.md#security-and-recovery)
 
 ## What has been tested

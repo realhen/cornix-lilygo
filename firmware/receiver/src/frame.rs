@@ -1,6 +1,6 @@
 // Native 160x80 layout. The Classic palette preserves design/render_mockup.py.
 use crate::glyphs::glyph;
-use cornix_receiver_core::WIDTH;
+use esp32_rmk_dongle_core::WIDTH;
 
 const fn rgb565(rgb: u32) -> [u8; 2] {
     ((((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x07e0) | ((rgb >> 3) & 31)) as u16).to_be_bytes()

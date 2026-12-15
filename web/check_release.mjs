@@ -2,7 +2,7 @@
 import {readFileSync} from 'node:fs';
 import {strict as assert} from 'node:assert';
 import {execFileSync} from 'node:child_process';
-const html=readFileSync(new URL('Cornix-monitor.html',import.meta.url),'utf8');
+const html=readFileSync(new URL('esp32-rmk-dongle.html',import.meta.url),'utf8');
 const code=html.slice(html.indexOf('const filenames='),html.indexOf('let fileRun='));
 const {verifyRelease,checkUF2,checkApp,hexDigest,manifestEntries}=new Function(
   'requireValue',code+'; return {verifyRelease,checkUF2,checkApp,hexDigest,manifestEntries}'

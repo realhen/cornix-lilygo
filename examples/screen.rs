@@ -1,4 +1,4 @@
-use cornix_receiver_core::{ReceiverStatus, Side};
+use esp32_rmk_dongle_core::{ReceiverStatus, Side};
 
 fn main() {
     let mut s = ReceiverStatus::default();

@@ -1,4 +1,6 @@
-# Build your own Cornix set
+# Build ESP32 RMK Dongle for Cornix LP
+
+This guide covers the standard Cornix LP firmware. For other board profiles and the five-second pairing reset, use the [experimental build guide](tools/dongle/README.md).
 
 This is an experimental firmware port. You need a spare input device, the standard LilyGO T-Dongle S3 (ESP32-S3, 16 MiB flash), and both compatible Cornix LP nRF52840 halves. Stock direct mode and the generic BLE passthrough bridge do not implement this protocol. Check the [board wiring](reference/lilygo-s3-board.toml), [half pin definitions](firmware/peripherals/keyboard.toml) and [memory map](firmware/peripherals/memory.x) first.
 
@@ -27,8 +29,8 @@ Re-enter ROM mode as needed between commands. Stop if the two 16 MiB reads diffe
 The reference build uses macOS, a Bash shell, Python 3.13, Node 22, curl, patch, shasum, PlatformIO Core, Chrome, Rust stable, Arm GNU 14.3.Rel1 (`arm-none-eabi-gcc` and `arm-none-eabi-objcopy`), libclang, and [espup](https://github.com/esp-rs/espup) with Xtensa Rust 1.100.0.0 and `xtensa-esp-elf-objdump`. Use a virtual environment for the Python tools. Set `CHROME` to the Chrome executable if outside its default macOS location. The optional read-only Mac checks need hidapi.
 
 ```sh
-git clone https://github.com/realhen/cornix-lilygo.git
-cd cornix-lilygo
+git clone https://github.com/realhen/cornix-lilygo.git esp32-rmk-dongle
+cd esp32-rmk-dongle
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install platformio 'esptool>=5,<6' hidapi
@@ -55,7 +57,7 @@ python3 scripts/personalize_cornix.py --create --private-dir "$PRIVATE/bonds"
 1. Preparation checks the pinned RMK archive digest and applies the [patches](reference) in lexical order. It creates a private file of three random static BLE addresses and uses it to generate the receiver configuration and the matching half identities. Keep `addresses.private` with this set. Use a fresh checkout to prepare a different set.
 2. PlatformIO generates the standard board's bootloader. The packaging script checks its SHA-256 against the bench control. Never upload the minimal Arduino application.
 3. Verification builds the firmware, checks startup and partition bounds, simulates two encrypted links and sleep timing, validates the browser protocol and checks template integrity. After the first successful run with dependencies fetched, use `bash scripts/verify_secure.sh` offline. The ESP linker can warn about a read/write/execute segment. Check that the reset and image verification steps finish successfully.
-4. Personalization writes a new private release directory and prints its path. It includes a manifest, the receiver application and two side-specific UF2 files. Each contains private key material. Use the offline [dashboard](web/Cornix-monitor.html) to check the manifest together with these three files on your machine. No files should be uploaded to GitHub.
+4. Personalization writes a new private release directory and prints its path. It includes a manifest, the receiver application and two side-specific UF2 files. Each contains private key material. Use the offline [dashboard](web/esp32-rmk-dongle.html) to check the manifest together with these three files on your machine. No files should be uploaded to GitHub.
 
 ## First installation
 

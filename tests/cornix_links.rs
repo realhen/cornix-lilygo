@@ -1,6 +1,6 @@
 #[path = "../.upstream/rmk/rmk/src/cornix_links.rs"]
 mod links;
-use cornix_receiver_core::{ReceiverStatus, Side};
+use esp32_rmk_dongle_core::{ReceiverStatus, Side};
 use links::{Link, Stage, encode, ready};
 
 fn packet(links: [Link; 2], enrolled: u8, now: u64) -> [u8; 32] {
