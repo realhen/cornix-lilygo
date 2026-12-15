@@ -11,7 +11,7 @@ BASE = "/cornix-lilygo/"
 
 def build():
     html = (ROOT/"web/Cornix-monitor.html").read_text()
-    a = html.index('<section id="release"')
+    a = html.index('<details id="release"')
     b = html.index('<footer>',a)
     html = html[:a]+html[b:]
     html = html[:html.index("// Offline release preflight.")]+"</script></body></html>\n"
@@ -19,7 +19,7 @@ def build():
     html = html.replace("The local file", "This page").replace("The page has no analytics, network requests or persistent storage.", "Device data stays in this tab. This page uses no analytics or external scripts.")
     html = html.replace("Open this file in desktop Chrome or Edge.", "Use desktop Chrome or Edge on this project’s GitHub Pages site.")
     html = html.replace("Only a top-level local file or secure loopback page can request the device.", "The browser asks for device permission for the realhen.github.io origin. Disconnect when finished. Use the offline dashboard if you prefer a local file.")
-    html = html.replace("a secure local page", "the official HTTPS configurator or a local preview")
+    html = html.replace("a secure local page", "the official HTTPS configurator or localhost")
     html = html.replace("location.protocol==='file:'||",f"(location.origin==='https://realhen.github.io'&&['{BASE}','{BASE}index.html'].includes(location.pathname))||")
     html = html.replace("Receiver dashboard</title>","Bluetooth configurator</title>")
     html = html.replace('<p id="message"',f'''<div class="row help"><span>For the custom LilyGO receiver · Desktop Chrome or Edge</span><a href="{REPO}#getting-started" target="_blank" rel="noopener noreferrer">Setup guide ↗</a></div>
