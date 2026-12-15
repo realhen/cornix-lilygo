@@ -1,0 +1,95 @@
+diff -urN a/rmk/src/split/ble/central.rs b/rmk/src/split/ble/central.rs
+--- a/rmk/src/split/ble/central.rs
++++ b/rmk/src/split/ble/central.rs
+@@ -681,13 +681,20 @@
+                 let mut code = 0xfd;
+                 let gap_us = 1250 * u64::from(actual.interval) * (1 + u64::from(actual.latency));
+                 let windows = gap_us.div_ceil(1_000_000).clamp(1, 6);
+-                for _ in 0..windows {
+-                    if let Ok(status) = with_timeout(Duration::from_secs(6), done.wait()).await {
++                // Recheck the local HCI cache every 250 ms on wake. Preserve
++                // the same total deadline and one in-flight command per link.
++                let checks = if sleeping { 1 } else { 24 };
++                for _ in 0..windows * checks {
++                    if let Ok(status) = with_timeout(Duration::from_millis(6000 / checks), done.wait()).await {
+                         code = status;
+                         break;
+                     }
+                     let current = conn.params();
+-                    if units(current.conn_interval, current.peripheral_latency, current.supervision_timeout) != actual {
++                    let observed = units(current.conn_interval, current.peripheral_latency, current.supervision_timeout);
++                    if observed != actual {
++                        if observed == target {
++                            code = 0;
++                        }
+                         break;
+                     }
+                 }
+diff -urN a/rmk/src/usb/cornix.rs b/rmk/src/usb/cornix.rs
+--- a/rmk/src/usb/cornix.rs
++++ b/rmk/src/usb/cornix.rs
+@@ -12,6 +12,7 @@
+     USB_REPORT_CHANNEL, UsbKeyboardWriter, UsbState, current_usb_state, select,
+ };
+
++static RESUMES: AtomicU32 = AtomicU32::new(0);
+ static SESSION: AtomicU32 = AtomicU32::new(0);
+ static CHANGED: Signal<RawMutex, ()> = Signal::new();
+ static SPLIT_DROPS: AtomicU8 = AtomicU8::new(0);
+@@ -23,6 +24,9 @@
+ }
+
+ pub(super) fn set_usb_state(state: UsbState) {
++    if current_usb_state() == UsbState::Suspended && state == UsbState::Configured {
++        RESUMES.fetch_add(1, Relaxed);
++    }
+     crate::state::set_usb_state(state);
+     if matches!(state, UsbState::Enabled | UsbState::Disabled) {
+         SESSION.fetch_add(1, Relaxed);
+@@ -56,6 +60,7 @@
+
+ impl<'d, D: Driver<'d>> UsbKeyboardWriter<'_, 'd, D> {
+     pub(crate) async fn run_writer(&mut self) -> ! {
++        let mut seen = RESUMES.load(Relaxed);
+         let mut pending = Pending::new(session_id(), drops());
+         loop {
+             CHANGED.reset();
+@@ -64,6 +69,12 @@
+             let boot = BOOT_MODE.load(Relaxed);
+             let time = now();
+             pending.change_session(session, drops());
++            let resumed = RESUMES.load(Relaxed);
++            let just_resumed = resumed != seen;
++            if just_resumed {
++                pending.resumed();
++                seen = resumed;
++            }
+             if matches!(state, UsbState::Disabled | UsbState::Enabled) {
+                 CHANGED.wait().await;
+                 continue;
+@@ -72,7 +83,7 @@
+             // Drain before making a resume/retry decision so an already
+             // queued release supersedes stale state. Bound work per pass.
+             // Leave normal traffic in the RMK FIFO with its usual backpressure.
+-            if pending.buffered() || state == UsbState::Suspended {
++            if just_resumed || pending.buffered() || state == UsbState::Suspended {
+                 for _ in 0..crate::REPORT_CHANNEL_SIZE {
+                     let Ok(report) = USB_REPORT_CHANNEL.try_receive() else {
+                         break;
+diff -urN a/rmk/src/usb/recovery.rs b/rmk/src/usb/recovery.rs
+--- a/rmk/src/usb/recovery.rs
++++ b/rmk/src/usb/recovery.rs
+@@ -108,6 +108,13 @@
+         }
+     }
+
++    // A resume followed by another suspend can collapse into one signal.
++    // Keep fresh reports and their original age, but rearm both endpoints.
++    pub(super) fn resumed(&mut self) {
++        self.wake_requested = false;
++        self.endpoints = [Endpoint::default(); 2];
++    }
++
+     pub(super) fn buffered(&self) -> bool {
+         self.wake_requested || self.endpoints.iter().any(|ep| ep.failures > 0)
+     }

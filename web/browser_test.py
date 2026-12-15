@@ -195,6 +195,15 @@ TEST = """<script>
   check(document.documentElement.scrollWidth<=innerWidth,'palette fits viewport');
   const pixels=()=>$('lcd').getContext('2d').getImageData(0,0,160,80).data;
   // Same live fixture and custom palette as the three-device LCD capture.
+  const days=Array.from({length:577},(_,i)=>({index:i,seconds:i*300,sleep:i>288,
+    sides:[{filtered:4100-i},{filtered:4050,usb:i===10}]}));
+  const stats=batteryStats(days,0);
+  check(stats[0].seconds===86400&&stats[0].mv===-288&&stats[1].seconds===86100&&
+    stats[1].mv===-287&&batteryStats(days,1)[0].seconds===85800,'two days segregated by power state');
+  days[10].start=true;days[20].sides[0]=null;days[30].sides[0].charging=1;
+  days[40].index++;days[50].seconds+=90;
+  check(batteryStats(days,0)[0].seconds===86400-9*300&&batteryTrend(days).includes('Sleep'),
+    'ignore reboot, missing half, charging, skipped record and timestamp gap');
   const lcdSample={x:{sub:3,link:3},power:[{sample:{filtered:4056,level:86,age:1}},{sample:{filtered:4043,level:85,age:1}}]};
   for(const graph of [false,true]){
     previewDisplay({draft:[0x0802,0x2906,0xffff,0xfefc,0xf80f,0xffe0,0x83af],graph,points:[{mv:[4056,4043]}]},lcdSample);
@@ -244,7 +253,7 @@ TEST = """<script>
   for(const [level,low] of [[20,false],[19,true],[21,true],[24,true],[25,false],[0,true]]){
     await step('powerLevel'+level);
     const badge=$('sides').firstChild.querySelector('.battery');
-    check(badge.textContent===level+'%'&&badge.classList.contains('low')===low&&
+    check(badge.textContent==='≈'+level+'%'&&badge.classList.contains('low')===low&&
       !$('sides').lastChild.querySelector('.battery.low'),'independent low warning '+level);
   }
   await step('powerStale');check($('sides').firstChild.innerText.includes('stale')&&!$('sides').firstChild.innerText.includes('4110'),'expired');
@@ -392,6 +401,10 @@ TEST = """<script>
   await step('sleep');check(confirmed(current.trial.last,true)&&$('sides').textContent.includes('200 ms'),'stock idle');
   await step('active');check(report(current).verification.verified,'stock wake');
   $('preset2').click();check(!$('editTiming').hidden&&$('field1').hidden,'custom fixed');
+  $('quickWake').click();
+  check($('skip1').value==='19'&&$('ms1').value==='50'&&$('skip0').value==='49'&&
+    $('separate').checked&&writes===7&&!$('save').disabled,'quick wake is a draft');
+  $('restoreCustom').click();
   edit('skip0','');check($('save').disabled,'empty custom');
   edit('skip0','1.5');check($('save').disabled,'fractional skip');
   edit('skip0',99);edit('sec0',3);check($('save').disabled,'strict timeout equality');

@@ -28,6 +28,7 @@ if(existsSync(pages+'/manifest.json')) {
   if(prior.version!==version) {
     mkdirSync('../dist/browser',{recursive:true});
     write('../dist/browser/previous.app.bin',image('app'));
+    write('../dist/browser/previous.table.bin',image('table'));
   }
 }
 for (const file of Object.values(files)) {
@@ -39,7 +40,9 @@ check(await espSize(files.app)===files.app.length && files.app.includes('CNX-ID0
   !files.app.includes("CNX-LTK-RX"),
   'Refusing embedded receiver credentials or non-browser app');
 check(files.table.length===3072 && files.table.includes('identity\0') &&
-  files.table.readUInt32LE(100)===0xe7f000 && files.table.readUInt32LE(104)===4096,'Incorrect partition map');
+  files.table.readUInt32LE(100)===0x310000 && files.table.readUInt32LE(132)===0x610000 &&
+  files.table.readUInt32LE(164)===0x910000 && files.table.readUInt32LE(196)===0xe7f000 &&
+  files.table.readUInt32LE(200)===4096,'Incorrect partition map');
 for (const side of [files.left,files.right]) {
   for (const [tag,length] of [['CNX-ADDRESS-V01!',12],['CNX-LTK-NRF-V01!',36]]) {
     const index=side.indexOf(tag);

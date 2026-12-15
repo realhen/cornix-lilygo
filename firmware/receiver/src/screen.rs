@@ -250,6 +250,10 @@ impl LilyScreen {
             );
         }
         let now = Instant::now().as_millis();
+        self.journal.observe_usb(
+            now,
+            rmk::state::current_connection_status().usb == UsbState::Configured,
+        );
         let low = self.boot.is_low();
         rmk::cornix_commissioning::status::record_button(low);
         let page = self.battery_page;

@@ -28,8 +28,7 @@ export function slot(bytes, marker) {
   return pos;
 }
 
-function crc(bytes) {
-  let c = -1;
+function crc(bytes,c=-1) {
   for (const v of bytes) {
     c ^= v;
     for (let j=0;j<8;j++) c = (c>>>1) ^ ((c&1) ? 0xedb88320 : 0);
@@ -126,67 +125,127 @@ export async function verifyBoard(flash) {
     'Expected the standard LilyGO receiver bootloader. No conversion of stock boards.');
 }
 
+export const SLOTS=[0x310000,0x610000], META=0x910000;
+const SINGLE_TABLE='318d89947e5bb6c81c4bdc67638d14258cb0056416cd1105881418a30529bace';
+const metadata=i=>META+i*SECTOR;
+const sector=(flash,at)=>flash.slice(at,at+SECTOR);
+const empty=()=>new Uint8Array(SECTOR).fill(255);
+
+// ESP-IDF OTA selection CRC covers the little-endian sequence only.
+export function selection(seq,state=0) {
+  const row=empty(), v=view(row);
+  v.setUint32(0,seq,true);
+  v.setUint32(24,state,true);
+  v.setUint32(28,crc(row.subarray(0,4),0),true);
+  return row;
+}
+
+function selected(flash) {
+  const rows=[];
+  for(const i of [0,1]) {
+    const row=sector(flash,metadata(i));
+    if(erased(row))continue;
+    const seq=view(row).getUint32(0,true), state=view(row).getUint32(24,true);
+    check(seq>0 && seq<0xffffffff && (seq-1)%2===i && state<=4 && equal(row,selection(seq,state)),
+      'Damaged boot record. Restore the verified backup.');
+    if(state<3)rows.push({seq,state});
+  }
+  rows.sort((a,b)=>b.seq-a.seq);
+  const [top,prior]=rows;
+  if(!top)return {seq:0,at:APP,trial:false};
+  check(!prior || (prior.state===2 && top.seq===prior.seq+1),'Inconsistent boot records.');
+  check(top.state===2 || prior || top.seq===1,'Missing fallback record.');
+  return {seq:top.seq,at:SLOTS[(top.seq-1)%2],trial:top.state<2};
+}
+
+async function application(flash,at) {
+  const bytes=flash.subarray(at,at+0x300000);
+  return bytes.slice(0,await espSize(bytes));
+}
+
 export async function inspect(flash, release) {
   await verifyBoard(flash);
   const table=flash.slice(TABLE,TABLE+3072);
   check(erased(flash.subarray(TABLE+3072,TABLE+SECTOR)), 'Unexpected data after partition table.');
-  const legacy=await sha(table)===OLD_TABLE;
-  check(legacy || equal(table,release.table),'Unsupported partition table.');
-  const size=await espSize(flash.subarray(APP,APP+0x300000));
-  const app=flash.slice(APP,APP+size);
-  let id=flash.slice(ID,ID+SECTOR);
+  const hash=await sha(table), legacy=hash===OLD_TABLE, single=hash===SINGLE_TABLE;
+  const migrateTable=legacy||single;
+  check(migrateTable || equal(table,release.table),'Unsupported partition table.');
+  if(migrateTable)check(erased(flash.subarray(SLOTS[0],META+2*SECTOR)),
+    'The new app slots are in use. Restore the saved backup before retrying.');
+  const active=selected(flash);
+  const app=await application(flash,active.at);
+  let id=sector(flash,ID);
   if (legacy) {
     const recovered=await migrate(app);
-    // A previous rollback keeps the validated identity and its existing history.
     check(equal(recovered,id) || (erased(id) && erased(flash.subarray(HISTORY,STORE))),
       'New storage area is in use. Update stopped.');
     id=recovered;
   } else {
     validateIdentity(id);
-    check(release.known.includes(await sha(app)),'Unknown receiver release. Refresh the installer.');
+    // A PR #9 migration keeps its personalized factory fallback intact.
+    if(!release.known.includes(await sha(app))) {
+      check(!single && active.at===APP && equal(await migrate(app),id),'Unknown receiver release.');
+    }
   }
-  return {legacy,id,app,current:equal(app,release.app)};
+  return {...active,legacy,migrateTable,id,app,current:equal(app,release.app)};
 }
 
 export function updatePlan(state,release) {
   if (state.current) return [];
-  const plan=state.legacy?[[ID,state.id],[TABLE,release.table]]:[];
-  return [...plan,[APP,release.app]];
+  check(!state.trial,'Complete the pending trial boot before another update.');
+  check(state.seq<0xfffffffe,'Boot sequence exhausted.');
+  const next=state.seq%2, plan=[];
+  if(state.legacy)plan.push([ID,state.id]);
+  // Verify each write before advancing. The selection record is always last.
+  if(state.migrateTable)plan.push([TABLE,release.table]);
+  plan.push([SLOTS[next],release.app],[metadata(next),selection(state.seq+1)]);
+  return plan;
 }
 
-// Even when recovering from a torn write, never replace the bootloader,
-// settings, NVS, battery journal or unrelated flash from an old snapshot.
+// A MAC-bound full backup may repair a torn table or trial. Restore only the
+// old app, selection records and table. Never roll back settings or history.
 export async function rollbackPlan(flash,backup,release) {
   await verifyBoard(flash);
   const old=await inspect(backup,release);
-  const id=flash.slice(ID,ID+SECTOR);
+  check(!old.trial,'Choose the backup made before the trial.');
+  const id=sector(flash,ID);
   if (!equal(id,old.id)) {
-    // A partial identity-sector write can only be recovered before the app changes.
     check(old.legacy && equal(flash.subarray(APP,APP+old.app.length),old.app) &&
-      id.every((v,i)=>v===255 || v===old.id[i]),
-      'Receiver identity differs from backup.');
+      id.every((v,i)=>v===255 || v===old.id[i]),'Receiver identity differs from backup.');
   }
-  const plan=[[APP,old.app]];
-  if (old.legacy) {
-    plan.push([TABLE,backup.slice(TABLE,TABLE+3072)]);
-    if (!equal(id,old.id)) plan.push([ID,backup.slice(ID,ID+SECTOR)]);
+  const plan=[];
+  if(!equal(flash.subarray(old.at,old.at+old.app.length),old.app))plan.push([old.at,old.app]);
+  // First make the known-good selection bootable, then remove its successor.
+  for(const i of [(old.seq+1)%2,old.seq%2]) {
+    const at=metadata(i);
+    if(!equal(sector(flash,at),sector(backup,at)))plan.push([at,sector(backup,at)]);
   }
-  else if (!equal(flash.subarray(TABLE,TABLE+SECTOR),backup.subarray(TABLE,TABLE+SECTOR)))
-    plan.push([TABLE,backup.slice(TABLE,TABLE+SECTOR)]);
+  if(!equal(sector(flash,TABLE),sector(backup,TABLE)))plan.push([TABLE,sector(backup,TABLE)]);
+  if(old.migrateTable) {
+    // These slots were proven blank by inspect(backup). Refuse to clear data
+    // outside the range this migration can have written.
+    const end=SLOTS[0]+align(release.app.length);
+    const staged=flash.subarray(SLOTS[0],end);
+    check(staged.every((v,i)=>v===255 || v===release.app[i]) &&
+      erased(flash.subarray(end,META)) && erased(sector(flash,META+SECTOR)),
+      'Unrecognized data in the trial slots. Use the installer and backup from the same update.');
+    if(!erased(flash.subarray(SLOTS[0],end)))plan.push([SLOTS[0],backup.slice(SLOTS[0],end)]);
+  }
+  if(!equal(id,old.id))plan.push([ID,sector(backup,ID)]);
   return plan;
 }
 
 export async function apply(device,plan,mac,progress,readBack=(at,n)=>device.read(at,n)) {
   check(await device.mac()===mac,'Receiver changed. Reconnect.');
   for (const [at,data] of plan) {
-    check((at===APP && data.length>0 && data.length<=0x300000) ||
+    check(([APP,...SLOTS].includes(at) && data.length>0 && data.length<=0x300000) ||
       (at===TABLE && [3072,SECTOR].includes(data.length)) ||
-      (at===ID && data.length===SECTOR),'Unsafe write bounds.');
+      ([ID,META,META+SECTOR].includes(at) && data.length===SECTOR),'Unsafe write bounds.');
   }
   for (const [at,data] of plan) {
     const bytes=new Uint8Array(align(data.length)).fill(255);
     bytes.set(data);
-    progress('Writing '+(at===ID?'identity':at===TABLE?'partition table':'receiver firmware'));
+    progress('Writing '+(at===ID?'identity':at===TABLE?'partition table':at>=META?'boot selection':'receiver firmware'));
     await device.write(at,bytes);
     check(equal(await readBack(at,bytes.length),bytes),'Flash verification failed. Restore the saved backup.');
   }

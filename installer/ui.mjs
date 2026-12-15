@@ -63,12 +63,13 @@ function save(name,data) {
 }
 function describe() {
   $('mac').textContent=mac;
-  $('mode').textContent=state?.current?'Up to date · v'+release.version:
+  $('mode').textContent=state?.trial?'Trial pending · boot normally':state?.current?'Up to date · v'+release.version:
     state?.legacy?'One-time migration':state?'Update available':'Recovery only';
-  $('description').textContent=state?.legacy?
-    'Preserves pairing and layout. Adds private identity storage and battery history. Save and verify a backup first.':
+  $('description').textContent=state?.trial?'Reconnect without BOOT and keep USB connected for 10 seconds. An unconfirmed trial rolls back on the next reset.':state?.legacy?
+    'Adds identity storage, history and trial app slots. Keep power connected through the partition table update. Verify a backup first.':
     state?.current?'If both halves already run v'+release.halfVersion+', no half update is needed.':
-    state?'Only the receiver application will change. Save and verify a backup first.':
+    state?.migrateTable?'Adds two app slots and retains the current receiver as fallback. Verify your backup first.':
+    state?'Writes the inactive slot and changes the boot selection. Save and verify a backup first.':
     'No installation is available. Recovery requires a valid backup from this same receiver.';
   $('install').textContent=state?.legacy?'Migrate and install':'Install update';
 }
@@ -144,7 +145,8 @@ $('load').onclick=()=>choose(true);
 async function install(restore) {
   const plan=restore?await rollbackPlan(flash,restoreFile,release):updatePlan(state,release);
   check(restore?restoreFile:verified && plan.length,'Verify a backup first.');
-  if(!confirm((restore?'Restore the previous firmware':'Install v'+release.version)+' on '+mac+'? Keep USB connected.'))return;
+  const warning=!restore&&state.migrateTable?' This updates the partition table. An interruption can require manual recovery.':'';
+  if(!confirm((restore?'Restore the previous firmware':'Install v'+release.version)+' on '+mac+'? Keep USB connected.'+warning))return;
   check(equal(flash,await readReceiver('Rechecking receiver before writing')),
     'Device contents changed. Disconnect and start again.');
   $('progress').removeAttribute('value');
@@ -169,7 +171,7 @@ async function install(restore) {
     flash=result;
     $('pass').value=$('next').textContent='';
     describe();
-    status('Verified. Update either half below, or unplug for five seconds and reconnect normally without BOOT.');
+    status('Trial written and verified. Reconnect without BOOT and stay connected for 10 seconds. Check the dashboard version after a second normal restart.');
   }
 }
 $('install').onclick=()=>task(()=>install(false));

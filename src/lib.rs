@@ -1,6 +1,7 @@
 #![no_std]
 
 pub mod history;
+pub mod trial;
 
 pub const WIDTH: usize = 160;
 pub const HEIGHT: usize = 80;

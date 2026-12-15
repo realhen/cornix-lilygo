@@ -6,7 +6,7 @@ import {bundledImages} from './images.mjs';
 import {existsSync,readFileSync as read} from 'node:fs';
 import {build} from 'esbuild';
 import assert from 'node:assert/strict';
-import {identity,ID,SIZE,APP,sha} from './core.mjs';
+import {identity,ID,SIZE,APP,sha,TABLE,SLOTS,META} from './core.mjs';
 
 const dir='docs/update/';
 const {manifest,image}=bundledImages(dir);
@@ -54,8 +54,10 @@ try {
     assert.notEqual(await sha(previous),manifest.app.sha256);
     bytes.fill(255,APP,APP+0x300000);
     bytes.set(previous,APP);
+    bytes.set(read('dist/browser/previous.table.bin'),TABLE);
     for(const at of [0x9000,0xe80000,0xf00000])bytes.set(crypto.getRandomValues(new Uint8Array(4096)),at);
   }
+  const migration=legacy||!!previous && !Buffer.from(bytes.slice(TABLE,TABLE+3072)).equals(image('table'));
   const stub=`import {sha} from './core.mjs';
     import app from './app.img';
     import manifest from './release.json';
@@ -148,13 +150,13 @@ try {
   if(previous)assert.equal(await page.textContent('#mode'),'Update available');
   await page.click('#install');
   await page.waitForSelector('#halves');
-  assert.deepEqual(await page.evaluate(()=>window.writes),legacy?[ID,32768,65536]:[65536]);
-  assert.equal(await hashRegion(APP,manifest.app.size),manifest.app.sha256);
-  assert.equal(await page.textContent('#mode'),'Up to date · v'+manifest.version);
+  assert.deepEqual(await page.evaluate(()=>window.writes),legacy?[ID,TABLE,SLOTS[0],META]:migration?[TABLE,SLOTS[0],META]:[SLOTS[0],META]);
+  assert.equal(await hashRegion(SLOTS[0],manifest.app.size),manifest.app.sha256);
+  assert.equal(await page.textContent('#mode'),'Trial pending · boot normally');
   if(previous) {
-    assert.equal(await hashRegion(0,APP),await sha(bytes.subarray(0,APP)));
-    const end=APP+0x300000;
-    assert.equal(await hashRegion(end,SIZE-end),await sha(bytes.subarray(end)));
+    for(const [start,end] of [[0,TABLE],[0x9000,SLOTS[0]],[META+4096,SIZE]])
+      assert.equal(await hashRegion(start,end-start),await sha(bytes.subarray(start,end)));
+
   }
   await page.click('#halves summary');
   const downloads=[];
@@ -237,14 +239,14 @@ try {
   await select('#load');
   await page.click('#restore');
   await page.waitForFunction(()=>document.querySelector('#state').textContent.startsWith('Firmware restored'));
-  assert.deepEqual(await page.evaluate(()=>window.writes),legacy?[ID,32768,65536,65536,32768]:[65536,65536]);
+  assert.deepEqual(await page.evaluate(()=>window.writes),legacy?[ID,TABLE,SLOTS[0],META,META,TABLE,SLOTS[0]]:migration?[TABLE,SLOTS[0],META,META,TABLE,SLOTS[0]]:[SLOTS[0],META,META]);
   if(previous) {
     assert.equal(await hashRegion(APP,previous.length),await sha(previous));
     console.log('PASS published app upgrade and rollback, identity, settings and history preserved');
   }
   if(!legacy) {
     // The third read is the last check before writing. The fourth is the
-    // immediate app readback. Only the latter requires recovery guidance.
+    // first write readback. Only the latter requires recovery guidance.
     for(const number of [3,4]) {
       await page.evaluate(n=>{window.failRead=n;window.stopStream=null;},number);
       await page.click('#connect');
@@ -258,7 +260,7 @@ try {
       const message=await page.textContent('#state');
       assert.equal(message.includes('No flash writes started'),number===3);
       assert.equal(message.includes('recover using your saved backup'),number===4);
-      assert.deepEqual(await page.evaluate(()=>window.writes),number===3?[]:[APP]);
+      assert.deepEqual(await page.evaluate(()=>window.writes),number===3?[]:[migration?TABLE:SLOTS[0]]);
     }
     console.log('PASS safe pre-write retry and distinct post-write recovery');
   }

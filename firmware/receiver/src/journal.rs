@@ -73,6 +73,8 @@ pub struct Recorder {
     pub trace: Trace,
     due: u32,
     first: bool,
+    configured_since: Option<u64>,
+    trial_checked: bool,
 }
 impl Default for Recorder {
     fn default() -> Self {
@@ -81,13 +83,15 @@ impl Default for Recorder {
             trace: Trace::default(),
             due: 0,
             first: true,
+            configured_since: None,
+            trial_checked: false,
         }
     }
 }
 impl Recorder {
     pub fn start(&mut self) {
         // An app-only upgrade with the old table must never write to unreserved flash.
-        let mut table = [0; 224];
+        let mut table = [0; 320];
         if Shared.capacity() < 0x1000000
             || Shared.read(0x8000, &mut table).is_err()
             || !history::allocated(&table)
@@ -105,6 +109,18 @@ impl Recorder {
         }
         NEXT.store(log.next, Ordering::Release);
         self.log = Some(log);
+    }
+    pub fn observe_usb(&mut self, now: u64, configured: bool) {
+        if self.trial_checked || !self.enabled() {
+            return;
+        }
+        if !configured {
+            self.configured_since = None;
+        } else if now.saturating_sub(*self.configured_since.get_or_insert(now)) >= 3000 {
+            self.trial_checked = true;
+            // A failure leaves the decision to the bootloader on next reset.
+            let _ = confirm_trial();
+        }
     }
     pub fn enabled(&self) -> bool {
         self.log.is_some()
@@ -172,4 +188,33 @@ pub fn read_history(seq: u32, out: &mut [u8]) {
         Ok(None) => out[6] = 1,
         Err(_) => out[6] = 2,
     }
+}
+
+// Never touch the fallback sector. A reset during this write leaves either
+// an unconfirmed trial, an invalid record, or a completely confirmed image.
+fn confirm_trial() -> Result<(), FlashStorageError> {
+    use esp32_rmk_dongle_core::trial::{self, META, SECTOR};
+    let mut table = [0; 320];
+    Shared.read(0x8000, &mut table)?;
+    if !trial::layout(&table) {
+        return Ok(());
+    }
+    // ESP32-S3 DROM base 0x3c000000 maps the image's first 64 KiB page.
+    // Read the complete MMU entry, rejecting invalid and PSRAM mappings.
+    let page = unsafe { core::ptr::read_volatile(0x600c5000 as *const u32) };
+    let mut records = [[0; 32]; 2];
+    Shared.read(META, &mut records[0])?;
+    Shared.read(META + SECTOR, &mut records[1])?;
+    if let Some(index) = trial::confirmable(&records, page) {
+        let at = META + index as u32 * SECTOR;
+        records[index][24..28].copy_from_slice(&2u32.to_le_bytes());
+        Shared.erase(at, at + SECTOR)?;
+        Shared.write(at, &records[index])?;
+        let mut saved = [0; 32];
+        Shared.read(at, &mut saved)?;
+        if saved != records[index] {
+            return Err(FlashStorageError::IoError);
+        }
+    }
+    Ok(())
 }

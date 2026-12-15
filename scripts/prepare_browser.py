@@ -29,6 +29,9 @@ def configure():
     table = ROOT/'firmware/receiver/partitions.csv'
     assert 'identity,' not in table.read_text()
     table.write_text(table.read_text().replace('battery, data,',
+        'ota_0, app, ota_0, 0x310000, 0x300000,\n'
+        'ota_1, app, ota_1, 0x610000, 0x300000,\n'
+        'otadata, data, ota, 0x910000, 0x2000,\n'
         'identity, data, undefined, 0xE7F000, 0x1000,\nbattery, data,'))
 
 
