@@ -133,6 +133,8 @@ TEST = """<script>
     ['dashboard','trial','profiles','sleepPanel','toolbar'].every(id=>!$(id).getClientRects().length);
   check(blank()&&!$('sample')&&$('mode').textContent==='Disconnected','blank startup');
   check(document.documentElement.scrollWidth<=innerWidth,'disconnected viewport');
+  check(!document.querySelector('details:not(#release),footer,.hero,.help')&&
+    !document.body.innerText.includes('Chrome or Edge'),'compact shell');
   const fixture=(state)=>{
     const idle=state==='sleep',pending=state==='pending';
     const x={saved:3,link:3,sub:3,sleep:+idle,idle:idle?3:pending?2:0,ms:10000,tx:20,scans:0,drops:0};
@@ -164,7 +166,9 @@ TEST = """<script>
   check(current.trial.last.b.links[0].ageMs===null&&current.trial.last.b.links[1].inputs===123478,'diagnostics');
   check(!current.trial.wake,'awake alone');
   check(!$('readings').hidden&&!$('export').hidden&&$('sides').children.length===2,'live readings');
-  await step('securing');check($('sides').textContent.includes('Unencrypted'),'encryption warning');
+  check(!$('metrics').getClientRects().length&&!document.querySelector('.list').getClientRects().length,'diagnostics collapsed');
+  check($('sides').innerText.includes('Encrypted')&&$('sides').innerText.includes('7.5 ms'),'visible security and timing');
+  await step('securing');check($('detail').innerText.includes('Unencrypted')&&$('detail').getClientRects().length,'visible encryption warning');
   await step('busy');
   check(!session&&blank()&&$('message').textContent.includes('USB request failed'),'USB failure clears readings');
   await connect('active');
@@ -235,7 +239,8 @@ TEST = """<script>
   check(!confirmed(incoherent,false),'fixed cannot confirm stale slow-link flags');
   const foreign=fixture('awake');foreign.x.saved=0;
   check(!confirmed(foreign,false),'saved and enrolled masks must agree');
-  $('showDetails').click();check($('showDetails').ariaExpanded==='true','open details');
+  $('showDetails').click();check($('showDetails').ariaExpanded==='true'&&$('metrics').getClientRects().length&&
+    $('toolbar').innerText.includes('CNX1')&&$('metrics').innerText.toLowerCase().includes('usb reports'),'open details');
   await step('active');check(getComputedStyle(document.querySelector('.list')).display!=='none','details stay open');
   $('showDetails').click();
   await $('connect').onclick();await connect('active');
@@ -278,6 +283,7 @@ TEST = """<script>
   await connect('active');
   check(!badQuery&&session&&confirmed(current.trial.last,false)&&!$('profiles').hidden,'profile firmware');
   check($('save').disabled&&$('gapText').textContent.includes('750 ms'),'recommended quiet gap');
+  check(!$('detail').innerText&&!$('settingNote').innerText&&!$('modeHelp'),'no duplicate help or status');
   const edit=(id,v)=>{$(id).value=v;$(id).dispatchEvent(new Event('input',{bubbles:true}))};
   const saveNow=async()=>{await $('save').onclick();await wait(20)};
   await step('sleep');await step('active');
@@ -300,6 +306,8 @@ TEST = """<script>
   edit('skip1',259);
   await step('active');
   check($('minutes').value==='9'&&$('skip1').value==='259'&&!$('save').disabled&&document.documentElement.scrollWidth<=innerWidth,'draft across polls and viewport');
+  check($('gapText').textContent.includes('5.2 s')&&$('settingNote').textContent.includes('Unsaved'),'compact custom summary');
+  if(innerWidth>=900)check($('trial').getBoundingClientRect().bottom<=768,'desktop controls fit');
   await saveNow();
   check(config.mode===2&&config.timers[2]===9&&config.custom[1][1]===259&&writes===8,'custom save');
   await step('sleep');check(confirmed(current.trial.last,true),'two-byte skips');
