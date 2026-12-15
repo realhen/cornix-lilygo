@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-dpb0Lllqt4CziuVWYi2Fel0bktVP2PY+fWZ25CgNlMs='; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-/l7oNBJIX87hpYZb0l4UihldIDH4+m6moU6d3V8OIjs='; base-uri 'none'; form-action 'none'; connect-src 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Firmware · ESP32 RMK Dongle</title>
 <style>
@@ -73,8 +73,8 @@ progress{width:100%;accent-color:var(--mint)}small{font-size:13px;color:var(--mu
 <p><small>Reconnect the LilyGO normally and check both versions on the dashboard.</small></p>
 </details>
 <details><summary>Compatibility and privacy</summary>
-<p>Supports the standard PR #9 power build and recognized browser releases. Stock bridges, experimental profiles and other builds are unsupported. The first migration reserves a private identity sector and battery log. Later releases replace only the app.</p>
+<p>Supports the standard PR #9 power build and recognized browser releases. Stock bridges, experimental profiles and other builds are unsupported. The first migration reserves a private identity sector and battery log. The first slot upgrade changes the partition table. Later upgrades stage a trial app and retain the previous version.</p>
 <p>Use a trusted computer. This page handles your keys in memory. It bundles the release and serial driver locally and does not upload device data. Backups are encrypted. The board’s flash and exported half files remain readable.</p>
 </details>
 <input type="file" id="file" accept=".lgobak" hidden>
-</main><script src="./installer.js" integrity="sha256-dpb0Lllqt4CziuVWYi2Fel0bktVP2PY+fWZ25CgNlMs="></script></body></html>
+</main><script src="./installer.js" integrity="sha256-/l7oNBJIX87hpYZb0l4UihldIDH4+m6moU6d3V8OIjs="></script></body></html>

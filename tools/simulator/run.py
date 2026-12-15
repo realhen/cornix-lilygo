@@ -11,7 +11,7 @@ import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CASES = {"display": 180, "typing": 120, "sleep": 720, "hold": 720, "wrong-key": 120}
+CASES = {"fallback": 65, "trial": 65, "display": 180, "typing": 120, "quick": 720, "sleep": 720, "hold": 720, "wrong-key": 120}
 RELEASE = "0000000000000000"
 SHIFT = "0200000000000000"
 A = "0000040000000000"
@@ -52,7 +52,7 @@ def check_display(path, asleep):
     require(digest == expected, f"Review changed LCD pixels in {path.name} ({digest})")
 
 
-def check(out, case, log):
+def check(out, case, log, skips=99):
     def load(name):
         return json.loads((out / (name + ".json")).read_text())
 
@@ -149,7 +149,7 @@ def check(out, case, log):
         require(record["events"] == record["reports"] == count, "Counts differ")
         asleep, mask, links = record["timing"]
         require(asleep == int(stage == "asleep") and mask == 3, "Bad sleep state")
-        timing = [40, 99, 1100, 1] if asleep else [12, 49, 300, 1]
+        timing = [40, skips, 1100, 1] if asleep else [12, 49, 300, 1]
         require(
             len(links) == 2 and all(link[:4] == timing for link in links), "Unconfirmed link timing"
         )
@@ -159,7 +159,7 @@ def check(out, case, log):
             require(record["definition_matches"], "Wrong Vial definition")
     message = f"Vial v6, both virtual links secured, exact match for {len(expected)} HID reports."
     if case == "sleep":
-        message += " Both links 15 -> 50 -> 15 ms."
+        message += f" Both links 15 -> 50 -> 15 ms with {skips} idle skips."
     if case == "hold":
         message += " Left Shift held through the idle deadline, right Y stayed shifted."
     return message
@@ -170,18 +170,19 @@ def main():
     cli.add_argument("lab", type=Path)
     cli.add_argument("case", choices=CASES)
     args = cli.parse_args()
-    case = args.case
+    case = "sleep" if args.case == "quick" else args.case
+    skips = 19 if args.case == "quick" else 99
     lab = args.lab.resolve()
     os.umask(0o077)
     runs = lab / "runs"
     runs.mkdir(exist_ok=True)
-    out = runs / (case + "-" + str(time.time_ns()))
+    out = runs / (args.case + "-" + str(time.time_ns()))
     env = {
         k: v
         for k, v in os.environ.items()
         if k not in ("PYTHONOPTIMIZE", "PYTHONPATH", "EMU_LOG", "DELAY", "SLEEP_TEST", "TRACE_ARM")
     }
-    env.update(RUN=str(out), CASE=case, DURATION=str(CASES[case]))
+    env.update(SLEEP_SKIPS=str(skips), RUN=str(out), CASE=case, DURATION=str(CASES[case]))
     if case == "sleep":
         env["SLEEP_TEST"] = "1"
     log = out.with_suffix(".log")
@@ -195,7 +196,9 @@ def main():
             stderr=subprocess.STDOUT,
             check=True,
         )
-    result = check(out, case, log.read_text(errors="replace"))
+    if case in ("trial", "fallback"):
+        require((out / "confirmed").exists(), "Trial was not confirmed")
+    result = check(out, case, log.read_text(errors="replace"), skips)
     (out / "result.txt").write_text(result + "\n")
     print(result)
 

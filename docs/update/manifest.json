@@ -1,13 +1,13 @@
 {
-  "version": "1.0.1",
+  "version": "1.1.0",
   "halfVersion": "1.0.0",
   "app": {
-    "size": 1160672,
-    "sha256": "0dec3e38abdf68c7a1b9bbe7374d86f9404248a754f996e9ec700c95b06cc503"
+    "size": 1163216,
+    "sha256": "3478821a4108bb18cbce41ebc79ff1cc431b7b58e13011ca6ad4960a7ff24421"
   },
   "table": {
     "size": 3072,
-    "sha256": "318d89947e5bb6c81c4bdc67638d14258cb0056416cd1105881418a30529bace"
+    "sha256": "c6dafc359cbd6282da8e04bfe5c7aac23f5a22a8ab49941491fcb332e9929c0e"
   },
   "left": {
     "size": 281236,
@@ -19,6 +19,7 @@
   },
   "known": [
     "c910de882f20687a8f24394f5e8859819fe78e01d24234063ee639457a89a859",
-    "0dec3e38abdf68c7a1b9bbe7374d86f9404248a754f996e9ec700c95b06cc503"
+    "0dec3e38abdf68c7a1b9bbe7374d86f9404248a754f996e9ec700c95b06cc503",
+    "3478821a4108bb18cbce41ebc79ff1cc431b7b58e13011ca6ad4960a7ff24421"
   ]
 }

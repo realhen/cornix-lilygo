@@ -5,6 +5,9 @@ pub const SIZE: u32 = 128 * SECTOR;
 pub const BASE: u32 = 0xe80000;
 /// Reject older or overlapping partition maps before enabling any history access.
 pub fn allocated(table: &[u8]) -> bool {
+    if table.len() >= 320 && table[96..100] == [0xaa, 0x50, 0, 16] {
+        return crate::trial::layout(table);
+    }
     if table.len() < 192 {
         return false;
     }

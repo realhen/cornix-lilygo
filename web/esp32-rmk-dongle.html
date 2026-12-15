@@ -45,7 +45,7 @@ section+section{margin-top:14px}
 #profiles label{font-size:14px}
 #profiles input{accent-color:var(--mint)}
 #profiles input[type=checkbox]{margin:0 5px 0 0;vertical-align:middle}
-#restoreCustom,#discard,#showDetails,#resetTrial{border:none;background:none;color:var(--mint);font-size:13px;padding:5px 0}
+#quickWake,#restoreCustom,#discard,#showDetails,#resetTrial{border:none;background:none;color:var(--mint);font-size:13px;padding:5px 0}
 #fields{gap:24px;margin-top:8px}
 #fields fieldset{padding:0;margin:0;border:none;min-width:0}
 #fields legend{padding:0;margin-bottom:5px}
@@ -164,7 +164,7 @@ input::file-selector-button{font-size:13px;padding:7px 10px;margin-right:8px}
 <button id="preset2" type="button">Custom</button>
 </div>
 <div id="editTiming" hidden>
-<div class="row"><label><input type="checkbox" id="separate"> Separate sleep timing</label><button id="restoreCustom" type="button">Reset defaults</button></div>
+<div class="row"><label><input type="checkbox" id="separate"> Separate sleep timing</label><button type="button" id="quickWake" title="15 ms active, 50 ms sleep, up to 1 s between idle check-ins">Quick wake</button><button id="restoreCustom" type="button">Reset defaults</button></div>
 <div id="fields"></div>
 </div>
 <div class="row" id="profileBottom"><div id="gapText" class="small" role="status"></div><button type="button" id="discard" hidden>Discard changes</button></div>
@@ -201,6 +201,7 @@ input::file-selector-button{font-size:13px;padding:7px 10px;margin-right:8px}
 <div>
 <div class="row"><label for="palettePreset" class="small">Palette</label><select id="palettePreset"></select></div>
 <div id="colors"></div>
+<div id="batteryTrend" class="small" hidden></div>
 <div class="actions displaySave"><button id="historyCsv">Export history</button><button id="undoColors">Reset</button><button class="primary" id="saveColors">Save colors</button></div>
 </div>
 </div>
@@ -505,7 +506,7 @@ function renderLink({x,t,b,settings,power},i){
         ['Exit path',source],['Controller reason',loss.reason?hex(loss.reason):'Unavailable']);
     }
   }
-  const battery=visible?'<span class="battery '+(lowBattery[i]?'low':'')+'"><i style="--level:'+level+'%"></i>'+level+'%</span>':'';
+  const battery=visible?'<span title="Estimated from voltage" class="battery '+(lowBattery[i]?'low':'')+'"><i style="--level:'+level+'%"></i>≈'+level+'%</span>':'';
   card.innerHTML='<div class="row"><h2>'+labels[bit]+battery+'</h2><span class="mono '+((b?ready:sub)?'good':'warn')+'">'+state+'</span></div>'+
     '<div class="measure"><b>'+interval+'</b><span class="small">'+description+'</span>'+
       (phase==='Confirmed'?'':'<span class="warn">'+phase+'</span>')+
@@ -561,6 +562,14 @@ function pickMode(mode){
 }
 $('fields').oninput=refreshEditor;
 $('separate').onchange=refreshEditor;
+$('quickWake').onclick=()=>{
+  if(!editor||editor.c.mode!==2||session?.saving)return;
+  $('separate').checked=true;
+  [[15,49,3],[50,19,11]].forEach(([ms,n,sec],i)=>{
+    $('ms'+i).value=ms;$('skip'+i).value=n;$('sec'+i).value=sec;
+  });
+  refreshEditor();
+};
 $('restoreCustom').onclick=()=>{
   if(!editor||session?.saving)return;
   $('separate').checked=false;
@@ -814,6 +823,11 @@ function showDisplay(){
   if(!p||!current)return;
   $('historyCsv').textContent=p.download?'Cancel '+(p.download.total?Math.floor(p.download.rows.length*100/p.download.total)+'%':'export'):'Export history';
   $('historyCsv').disabled=!!session.saving;
+  $('batteryTrend').hidden=!p.graph;
+  if(p.graph){
+    const history=p.fullHistory&&p.fullHistory.next===p.next?p.fullHistory.rows:p.points;
+    $('batteryTrend').textContent=batteryTrend(history);
+  }
   const changed=!sameConfig(p.base,p.draft);
   const invalid=p.draft.slice(2,6).some(c=>p.draft.slice(0,2).includes(c));
   const luminance=word=>hex565(word).slice(1).match(/../g).reduce((sum,h,i)=>{
@@ -879,6 +893,36 @@ function updateColors(s,words){
   }
 }
 // Use session-relative timestamps. The receiver has no battery-backed clock.
+// Count only adjacent observations in one power state. A gap, USB sample,
+// restart or missing half breaks the run. Avoid inferring hours remaining.
+function batteryStats(rows,side){
+  const totals=[{seconds:0,mv:0},{seconds:0,mv:0}];
+  let prev;
+  for(const row of rows){
+    const v=row?.sides?.[side];
+    if(!v||v.usb||v.charging){prev=null;continue}
+    if(prev&&!row.start&&row.index===prev.index+1&&row.sleep===prev.sleep){
+      const elapsed=row.seconds-prev.seconds;
+      if(elapsed>=300&&elapsed<=330){
+        const bucket=totals[+row.sleep];
+        bucket.seconds+=elapsed;
+        bucket.mv+=v.filtered-prev.sides[side].filtered;
+      }
+    }
+    prev=row;
+  }
+  return totals;
+}
+function batteryTrend(rows){
+  const summary=['Left','Right'].map((name,i)=>{
+    const parts=batteryStats(rows,i).map(({seconds,mv},mode)=>{
+      if(seconds<3600)return '';
+      return (mode?'Sleep':'Active')+' '+(seconds/3600).toFixed(1)+' h · '+(mv>0?'+':'')+mv+' mV';
+    }).filter(Boolean);
+    return parts.length?name+' '+parts.join(' / '):'';
+  }).filter(Boolean);
+  return summary.length?summary.join(' • '):'Trend available after an hour of battery samples';
+}
 function historyCsv(rows){
   const fields=['raw_mv','filtered_mv','percent','usb','charging'];
   const header=['sequence','session','uptime_s','sleep',...['left','right'].flatMap(name=>fields.map(f=>name+'_'+f))];
@@ -909,6 +953,7 @@ async function exportChunk(s,valid){
       p.download=null;return;
     }
     if(!job.total){
+      job.next=r.next;
       job.total=Math.min(r.next,26112);
       job.cursor=r.next-1;
       job.oldest=r.next-job.total;
@@ -916,7 +961,9 @@ async function exportChunk(s,valid){
     if(!r.status)job.rows.push(r);
     if(job.cursor--===job.oldest){
       p.download=null;
-      const url=URL.createObjectURL(new Blob([historyCsv(job.rows.reverse())],{type:'text/csv'}));
+      const rows=job.rows.reverse();
+      p.fullHistory={next:job.next,rows};
+      const url=URL.createObjectURL(new Blob([historyCsv(rows)],{type:'text/csv'}));
       const a=document.createElement('a');a.href=url;a.download='receiver-battery-history.csv';a.click();
       setTimeout(()=>URL.revokeObjectURL(url),1000);
       p.note=job.rows.length+' samples exported';return;

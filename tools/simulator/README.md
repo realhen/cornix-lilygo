@@ -22,6 +22,11 @@ The command snapshots the current contents of Git-tracked files, including edits
 | `wrong-key` | A one-bit error introduced in the right controller's long-term key reply causes a MIC failure before GATT setup. The left half still synchronizes. |
 | `hold` | Left Shift stays down across a one-minute idle timer. After 62 emulated seconds the receiver must still be active. Right Y must include Shift. The release sequence must match. |
 | `sleep` | Both links change from 15 ms / 49 skips / 3 s timeout to 50 ms / 99 skips / 11 s timeout after one quiet minute. Right J wakes the keyboard, left A follows, and both virtual controllers confirm 15 ms again. All 12 reports must arrive. |
+| `quick` | Same wake input with 19 idle skips. Require both links back at 15 ms, matching flags, first letter and releases. |
+| `trial` | Browser build only. Run from OTA0, enumerate USB, type and verify that the saved selection becomes VALID. |
+| `fallback` | Browser build only. Reset a pending OTA1 with the factory image disabled in a disposable copy. Require ABORTED, a working OTA0, Vial and typing. |
+
+Browser mode also cuts two simulated trial boots short to check the actual bootloader transitions from NEW to PENDING_VERIFY to ABORTED. The USB writer host test injects repeated suspend/resume, stalled endpoints and resets. Physical host power management still needs a bench test.
 
 ## Rerun one scenario or inspect a failure
 

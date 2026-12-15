@@ -24,6 +24,13 @@ else:
 assert parts["factory"] == (0, 0, 0x10000, 0x300000)
 assert parts["battery"] == (1, 6, 0xe80000, 0x80000)
 assert parts["rmk_store"][2:] == (0xf00000, 0x10000)
+if "identity" in parts:
+    assert parts["identity"] == (1, 6, 0xe7f000, 0x1000)
+    assert parts["ota_0"] == (0, 16, 0x310000, 0x300000)
+    assert parts["ota_1"] == (0, 17, 0x610000, 0x300000)
+    assert parts["otadata"] == (1, 0, 0x910000, 0x2000)
+    # trial::confirmable uses the S3 DROM mapping of the first app page.
+    assert struct.unpack_from("<I", b, 0x10018)[0] == 0x3c000020
 ends = sorted((p[2], p[2]+p[3]) for p in parts.values())
 assert all(x[1] <= y[0] for x, y in zip(ends, ends[1:]))
 assert len(b) <= 0x310000 < 0xf00000

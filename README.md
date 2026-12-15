@@ -47,6 +47,10 @@ In **Receiver display**, choose Glacier, Solar, Orchid, Paper, Carbon or Classic
 
 The Battery screen plots filtered voltage for each side separately, newest at right. Each trace has its own vertical scale. One column represents a five-minute sample. Up to 100 columns cover about eight hours. The first sample is a single dot. Blank columns separate restarts and missing readings. **LOG OFF** indicates unavailable storage. See [updating the partition table](BUILD.md#updating-an-existing-standard-cornix-set).
 
+The **Battery** preview summarizes observed active and sleeping time and net millivolt changes per half. It counts neighboring five-minute samples in the same state, excluding USB power, charging, reboots, missing records and long gaps. It starts with the preview window and can use a full export while the log is current. State changes between samples can go undetected. Percentages are voltage estimates. No full-runtime prediction is made.
+
+For an independent voltage check, match measurements to exported sample IDs in a CSV with columns `sequence,side,meter_mv` and side `left` or `right`. Run `python3 scripts/battery_reference.py receiver-battery-history.csv references.csv`. This reports the median meter correction for each board and flags inconsistent readings. It never changes firmware. Use independent measurements across charge levels before considering a board-specific offset.
+
 **Export history** downloads the retained samples as CSV. Keep this tab visible while exporting. The 512 KiB log holds about 90 days of continuous samples. Each row includes a sequence, power session, seconds since boot, sleep state, and both halves’ raw and filtered millivolts, estimated percentages, USB and charging flags. The receiver cannot measure time spent unplugged. Session numbers are relative to the export. Unplugging stops logging and preserves completed records. The log contains no keys or typed text, but it can reveal activity patterns. Keep it private.
 
 For pairing, use the hold time for your build in the table above. Start the hold with the dongle already running. Holding BOOT while plugging in the LilyGO enters the bootloader.
@@ -62,6 +66,8 @@ When updating a standard encrypted set, keep the original private addresses and 
 | **Recommended** | 15 ms / 49 / 3 s | Same as active | 5 min |
 | **Factory-style** | 15 ms / 30 / 10 s | 200 ms / 25 / 11 s | 30 min |
 | **Custom** | Starts at Recommended | Optional separate timing | 5 min |
+
+**Custom → Quick wake** drafts 15 ms / 49 / 3 s active and 50 ms / 19 / 11 s asleep. The custom timer stays unchanged. Save explicitly to apply it. Compared with 99 sleep skips, the longest quiet gap drops from five seconds to one. More frequent check-ins can increase idle drain. Neither setting guarantees a particular first-key latency.
 
 A skip lets a quiet half miss a scheduled check-in. With Recommended, each half has an opportunity every 15 ms and can leave up to 750 ms between quiet check-ins. A pending key can use an earlier opportunity. The five-minute timer changes the screen footer to **SLEEP** and suppresses normal LED alerts. Bluetooth keeps the same schedule, avoiding a speed change on wake.
 

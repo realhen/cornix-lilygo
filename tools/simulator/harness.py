@@ -136,12 +136,17 @@ async def main():
         if task.done():
             task.result()
         usb = port()
+        fallback = os.environ["CASE"] == "fallback"
+        trial = fallback or os.environ["CASE"] == "trial"
+        if trial:
+            from rollback import prepare
+            prepare(out / "trial.bin", fallback)
         proc = await asyncio.create_subprocess_exec(
             "emu/esp-emu",
             "--chip",
             "esp32s3",
             "--firmware",
-            "receiver.bin",
+            *([str(out / "trial.bin"), "--save-state"] if trial else ["receiver.bin"]),
             "--elf",
             "receiver.elf",
             "--ble-hci",
@@ -216,6 +221,11 @@ async def main():
                     done = "rejected"
                 if (out / done).exists():
                     await asyncio.sleep(1.4)
+                    if trial:
+                        # Allow a clean emulator exit to flush the virtual SPI flash.
+                        await asyncio.wait_for(proc.wait(), 100)
+                        from rollback import confirmed
+                        confirmed(out / "trial.bin", fallback)
                     if os.environ["CASE"] == "display":
                         await asyncio.wait_for(button.wait(), 15)
                         await asyncio.sleep(1)

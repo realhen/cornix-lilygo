@@ -15,6 +15,7 @@ from cosim_tcp.devices.usb_host import Stall, UsbHost
 
 out = Path(os.environ["RUN"])
 base = UsbHost.hid
+SKIPS = int(os.environ.get("SLEEP_SKIPS", "99"))
 
 
 def request(data):
@@ -30,7 +31,7 @@ def sleep_profile():
     config = bytearray(before[14:28])
     config[2] = 2
     config[5] = 1
-    config[6:] = struct.pack("<BHBBHB", 15, 49, 3, 50, 99, 11)
+    config[6:] = struct.pack("<BHBBHB", 15, 49, 3, 50, SKIPS, 11)
     config += binascii.crc_hqx(config, 65535).to_bytes(2, "little")
     result = yield from request(b"\x03\xf0CNS!LINK" + config + before[28:30])
     assert result[7] == 0 and result[14:30] == config
@@ -48,7 +49,7 @@ def wait_for_sleep(self):
         _, response, _ = yield dict(endpoint=0x83, length=32, timeout_us=2_000_000)
         asleep, mask, links = decode_timing(response)
         print("POLL sleep", i, asleep, mask, links[0][0], links[1][0])
-        if asleep and mask == 3 and all(r[:4] == (40, 99, 1100, 1) for r in links):
+        if asleep and mask == 3 and all(r[:4] == (40, SKIPS, 1100, 1) for r in links):
             yield from diagnostics("asleep")
             return
     raise AssertionError("dual sleep missing")

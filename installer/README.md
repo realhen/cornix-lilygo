@@ -12,9 +12,15 @@
 4. Click **Migrate and install** and check the target in the confirmation. Wait for verification. If interrupted, use recovery below. Never erase the whole chip.
 5. Existing power-reporting halves can stay installed. Unplug for five seconds, reinsert without BOOT and open the dashboard. Check both links, Vial, cross-half Shift, BOOT page switching and log history. An older half displays a dash for its version until it runs a version-reporting build.
 
-Later visits identify the installed app by SHA-256. When an update is available, verify a fresh backup, then choose **Install update**. Only the app is replaced. The browser does not silently reset the board or grant itself USB permission.
+Later visits identify the installed app by SHA-256. When an update is available, verify a fresh backup, then choose **Install update**. The first upgrade to v1.1 changes the partition table. Later upgrades write the inactive app slot and its boot record. The browser does not silently reset the board or grant itself USB permission.
 
-Receiver v1.0.1 changes the USB manufacturer to `realhen`. The product stays `ESP32 RMK Dongle`. If both Cornix halves already run v1.0.0, leave them on battery throughout the update. After a normal replug, check the dashboard for receiver v1.0.1 and both halves v1.0.0.
+## Trial boot and fallback
+
+The v1.1 browser installer keeps the existing factory image at `0x10000`. The first slot upgrade requires erased space from `0x310000` through `0x911fff`. It adds two 3 MiB slots and two independent selection sectors. The updater verifies the inactive image before writing a NEW selection. Never unplug during a write. The partition table itself has one copy, so an interrupted table write still requires manual recovery.
+
+After **Trial written and verified**, reconnect normally without BOOT. Allow at least ten seconds on a working USB data port. The bootloader marks the image pending. The receiver confirms its own mapped slot once storage is available and USB has stayed configured for three seconds. The halves can be off. Replug normally a second time to verify persistence and check the version, both links, cross-half Shift and Vial. Existing power-reporting halves need no update. The half templates remain v1.0.0.
+
+An unconfirmed trial is abandoned on the **next reset**. If USB never appears, replug normally again. The previous confirmed slot or original factory app should start. The original app may lack history support under the new table. A program that hangs needs a reset. A fault after confirmation, a radio problem, a broken display or a half update still needs manual diagnosis. The [ESP-IDF rollback protocol](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html) applies to the receiver only.
 
 ## Slow or interrupted reads
 
@@ -38,7 +44,7 @@ The direct path uses the File System Access API. The bootloader can eject during
 
 ## Recovery
 
-Reinsert the same receiver with BOOT held. Reconnect, enter the original password and open **Recover this receiver**. Select the prior encrypted backup. **Restore firmware** rechecks the MAC, bootloader and identity and writes only the previous app and necessary partition metadata. It can repair an interrupted app or table write. It leaves current Vial settings, battery history and valid migrated credentials intact, including when the old firmware does not reference those partitions. It does not restore a destroyed bootloader or a lost identity after a mass erase. In those cases stop and use the original [bench recovery procedure](../BUILD.md). Do not use someone else's backup.
+Reinsert the same receiver with BOOT held. Reconnect, enter the original password and open **Recover this receiver**. Select the prior encrypted backup. **Restore firmware** rechecks the MAC, bootloader and identity and restores the previous app if damaged, restores the boot selection and repairs the table if necessary. Undoing the first slot upgrade also clears the staged image in the formerly empty area. Use the backup from immediately before the update. It can repair an interrupted app or table write. It leaves current Vial settings, battery history and valid migrated credentials intact, including when the old firmware does not reference those partitions. It does not restore a destroyed bootloader or a lost identity after a mass erase. In those cases stop and use the original [bench recovery procedure](../BUILD.md). Do not use someone else's backup.
 
 ## Trust boundary
 
@@ -46,7 +52,7 @@ The page handles readable flash and keys in memory. Trust the computer, browser,
 
 - The ESP32-S3 ROM USB filter is 303a:1001. The chip, MAC, security settings, flash size, existing bootloader and partition map are checked before installation. No bootloader, NVS, RMK store or history writes are authorized by the installer.
 - Each read requests up to 16 KiB and checks the stub’s MD5 transfer checksum before accepting the block. Release recognition still uses SHA-256. See Espressif’s [flash read protocol](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/advanced-topics/serial-protocol.html).
-- Migration checks the ESP checksum and appended SHA-256, masks the exact known compiler address literals and two provisioning slots and checks the resulting image digest. A mismatched duplicate address, invalid record, nonempty destination or unknown build stops installation. The validated identity is written first to 0xe7f000, followed by the partition table at 0x8000 and app at 0x10000. The 512 KiB history starts at 0xe80000. Settings stay at 0xf00000.
+- Migration checks the ESP checksum and appended SHA-256, masks the exact known compiler address literals and two provisioning slots and checks the resulting image digest. A mismatched duplicate address, invalid record, nonempty destination or unknown build stops installation. The validated identity is written first to 0xe7f000, followed by the partition table at 0x8000, the inactive slot at 0x310000 or 0x610000 and the boot record at 0x910000 or 0x911000. The 512 KiB history starts at 0xe80000. Settings stay at 0xf00000.
 - Backups use AES-256-GCM with a random salt and nonce, PBKDF2-SHA256 with 600,000 iterations and the MAC as authenticated data. The installer decrypts and compares the selected backup to the full flash before enabling installation. It compares the device again before writing and verifies all regions afterward. This is a single-slot installation. Losing power can require manual recovery.
 
 ## Maintainers

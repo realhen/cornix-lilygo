@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync as read} from 'node:fs';
 import {bundledImages} from './images.mjs';
 import {randomBytes} from 'node:crypto';
-import {apply,identity,halfImage,verifyRelease,inspect,updatePlan,rollbackPlan,APP,ID,TABLE,SIZE,sha} from './core.mjs';
+import {apply,identity,halfImage,verifyRelease,inspect,updatePlan,rollbackPlan,APP,ID,TABLE,SIZE,sha,META,SLOTS,selection} from './core.mjs';
 import {openBackup,seal} from './backup.mjs';
 
 const rx='dist/secure-templates/receiver/esp32-rmk-dongle.';
@@ -54,7 +54,7 @@ const torn=flash.slice(); torn[APP]^=1; torn[TABLE]^=1;
 const recovery=await rollbackPlan(torn,restored,release);
 assert.deepEqual(recovery.map(([at])=>at),[APP,TABLE]);
 const next=updatePlan({...state,current:false},release);
-assert.deepEqual(next.map(([at])=>at),[APP]);
+assert.deepEqual(next.map(([at])=>at),[SLOTS[0],META]);
 await assert.rejects(apply({...fake,read:async()=>new Uint8Array()},next,mac,noop));
 console.log('PASS browser release, isolated UF2s, MAC-bound encrypted backup, recovery, verification and write bounds');
 
@@ -68,7 +68,7 @@ if(process.env.LEGACY_APP && process.env.LEGACY_PREFIX){
   assert(legacy.legacy && !legacy.current);
   if(process.env.LEGACY_ADDR) assert(bytes(process.env.LEGACY_ADDR).every((v,i)=>v===legacy.id[8+i]));
   const plan=updatePlan(legacy,release);
-  assert.deepEqual(plan.map(([at])=>at),[ID,TABLE,APP]);
+  assert.deepEqual(plan.map(([at])=>at),[ID,TABLE,SLOTS[0],META]);
   flash.set(old);
   await apply(fake,plan,mac,noop);
   const updated=await inspect(flash,release);
@@ -83,3 +83,41 @@ if(process.env.LEGACY_APP && process.env.LEGACY_PREFIX){
   await assert.rejects(inspect(old,release));
   console.log('PASS recognized legacy app, extracted addresses, migrated to public app, preserved non-target regions, rolled back after simulated interruption');
 }
+
+// Simulate the real bootloader's NEW -> PENDING_VERIFY -> VALID / ABORTED transitions.
+flash.set(restored);
+assert.equal(new DataView(selection(1).buffer).getUint32(28,true),0x4743989a);
+const writes=[];
+const tracked={...fake,write:async(at,b)=>{writes.push(at);await fake.write(at,b);}};
+await assert.rejects(apply({...tracked,read:async()=>new Uint8Array()},next,mac,noop));
+assert.deepEqual(writes,[SLOTS[0]]);
+assert.equal((await inspect(flash,release)).at,APP);
+await apply(fake,next,mac,noop);
+for(const stage of [0,1]){
+  flash.set(selection(1,stage),META);
+  const pending=await inspect(flash,release);
+  assert(pending.trial && pending.at===SLOTS[0]);
+  assert.throws(()=>updatePlan({...pending,current:false},release),/pending/);
+}
+flash.set(selection(1,4),META);
+assert.equal((await inspect(flash,release)).at,APP);
+flash.set(selection(1,2),META);
+const good=flash.slice();
+for(let seq=2;seq<=5;seq++){
+  const current=await inspect(flash,release);
+  const plan=updatePlan({...current,current:false},release);
+  const target=(seq-1)%2;
+  assert.deepEqual(plan.map(([at])=>at),[SLOTS[target],META+target*4096]);
+  await apply(fake,plan,mac,noop);
+  assert.equal((await inspect(flash,release)).seq,seq);
+  flash.set(selection(seq,4),META+target*4096);
+  assert.equal((await inspect(flash,release)).seq,seq-1);
+  flash.set(selection(seq,2),META+target*4096);
+}
+flash[META+28]^=1;
+await assert.rejects(inspect(flash,release),/boot record/);
+await apply(fake,await rollbackPlan(flash,good,release),mac,noop);
+assert.equal((await inspect(flash,release)).seq,1);
+for(const [a,b] of [[0,SLOTS[0]],[META+8192,SIZE]])
+  assert.equal(await sha(flash.subarray(a,b)),await sha(restored.subarray(a,b)));
+console.log('PASS torn inactive write, ESP CRC, failed and successful trials, alternating slots and recovery');

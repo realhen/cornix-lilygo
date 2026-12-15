@@ -189,4 +189,28 @@ fn interrupted_writes_and_session_changes() {
     poll();
     check(&[k(3)]);
     println!("PASS boot-mode switch cancels composite stall");
+
+    for _ in 0..10 {
+        state(Suspended);
+        queue(5);
+        poll();
+        assert!(USB_REMOTE_WAKEUP.try_take().is_some());
+        state(Configured);
+        state(Suspended);
+        poll();
+        assert!(USB_REMOTE_WAKEUP.try_take().is_some());
+        queue(0);
+        state(Configured);
+        poll();
+        check(&[k(5), k(0)]);
+    }
+    MODE.store(FAIL, Relaxed);
+    queue(8);
+    poll();
+    state(Suspended);
+    state(Configured);
+    MODE.store(OK, Relaxed);
+    queue(0);
+    poll();
+    check(&[k(8), k(0)]);
 }
