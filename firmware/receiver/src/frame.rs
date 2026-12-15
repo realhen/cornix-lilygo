@@ -1,6 +1,6 @@
 // Native 160x80 layout. The Classic palette preserves design/render_mockup.py.
 use crate::glyphs::glyph;
-use esp32_rmk_dongle_core::WIDTH;
+use esp32_rmk_dongle_core::{HEIGHT, WIDTH};
 
 const fn rgb565(rgb: u32) -> [u8; 2] {
     ((((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x07e0) | ((rgb >> 3) & 31)) as u16).to_be_bytes()
@@ -200,59 +200,126 @@ impl Countdown {
     }
 }
 
-pub fn render_row(
-    lines: &[[u8; 25]; 4],
-    timer: Option<Countdown>,
-    theme: Theme,
-    y: usize,
-    row: &mut [u8; WIDTH * 2],
-) {
-    let colors = &PALETTES[theme.0 as usize];
-    fill(row, colors.background);
-    match y {
-        6..=12 => {
-            text(row, 8, y - 6, &lines[0][..9], colors.accent);
-            text(row, 117, y - 6, &lines[0][19..], colors.secondary);
-        }
-        17 => fill(&mut row[16..304], colors.edge),
-        21..=40 | 44..=63 => {
-            let (line, dy) = if y < 44 {
-                (&lines[1], y - 21)
+/// Two distinct inputs, VBUS and an active-low charge pin. Neither proves full charge.
+pub fn apply_power(row: &mut [u8; 25], reading: Option<(u8, u8)>, expired: bool) {
+    if let Some((flags, level)) = reading {
+        row[6..13].copy_from_slice(match flags {
+            3 => b"CHARGE ",
+            1 => b"USB    ",
+            0 => b"LINKED ",
+            _ => b"CHECK  ",
+        });
+        row[21..].copy_from_slice(&[
+            if level == 100 { b'1' } else { b' ' },
+            if level >= 10 {
+                b'0' + (level / 10) % 10
             } else {
-                (&lines[2], y - 44)
-            };
-            fill(&mut row[14..306], colors.panel);
-            let color = if line[6] == b'L' {
-                colors.accent
-            } else {
-                colors.warning
-            };
-            if (8..12).contains(&dy) {
-                fill(&mut row[118..126], color);
-            }
-            if (7..14).contains(&dy) {
-                text(row, 13, dy - 7, &line[..5], colors.text);
-                text(row, 69, dy - 7, &line[6..13], color);
-                let battery = &line[21..];
-                text(
-                    row,
-                    126,
-                    dy - 7,
-                    battery,
-                    if battery[3] == b'-' {
-                        colors.secondary
-                    } else {
-                        colors.text
-                    },
-                );
-            }
-        }
-        70..=76 => text(row, 8, y - 70, &lines[3], colors.secondary),
-        _ => {}
+                b' '
+            },
+            b'0' + level % 10,
+            b'%',
+        ]);
+    } else if expired {
+        row[21..].copy_from_slice(b"  --");
     }
-    if (67..=78).contains(&y)
-        && let Some(timer) = timer
-    {
-        timer.draw(row, y, colors);
+}
+
+/// A missing, stale or invalid sample ends the previous warning.
+pub fn low_battery(was_low: bool, level: Option<u8>) -> bool {
+    matches!(level, Some(0..=19)) || (was_low && matches!(level, Some(20..=24)))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Frame {
+    pub lines: [[u8; 25]; 4],
+    pub timer: Option<Countdown>,
+    pub theme: Theme,
+    pub low: [bool; 2],
+}
+
+impl Frame {
+    /// Send one contiguous window. A cold start, palette change or interrupted
+    /// transfer always needs the entire screen, including the background.
+    pub fn changed_rows(&self, previous: Option<&Self>) -> core::ops::Range<usize> {
+        let Some(old) = previous.filter(|old| old.theme == self.theme) else {
+            return 0..HEIGHT;
+        };
+        let mut start = HEIGHT;
+        let mut end = 0;
+        for (i, (top, bottom)) in [(0, 18), (21, 41), (44, 64), (FOOTER_Y, HEIGHT)]
+            .into_iter()
+            .enumerate()
+        {
+            let changed = self.lines[i] != old.lines[i]
+                || match i {
+                    1 | 2 => self.low[i - 1] != old.low[i - 1],
+                    3 => self.timer != old.timer,
+                    _ => false,
+                };
+            if changed {
+                start = start.min(top);
+                end = bottom;
+            }
+        }
+        start.min(end)..end
+    }
+
+    pub fn render_row(&self, y: usize, row: &mut [u8; WIDTH * 2]) {
+        let Self {
+            lines,
+            timer,
+            theme,
+            low,
+        } = self;
+        let colors = &PALETTES[theme.0 as usize];
+        fill(row, colors.background);
+        match y {
+            6..=12 => {
+                text(row, 8, y - 6, &lines[0][..9], colors.accent);
+                text(row, 117, y - 6, &lines[0][19..], colors.secondary);
+            }
+            17 => fill(&mut row[16..304], colors.edge),
+            21..=40 | 44..=63 => {
+                let (line, dy) = if y < 44 {
+                    (&lines[1], y - 21)
+                } else {
+                    (&lines[2], y - 44)
+                };
+                fill(&mut row[14..306], colors.panel);
+                let color = if line[6] == b'L' || &line[6..13] == b"CHARGE " || line[6] == b'U' {
+                    colors.accent
+                } else {
+                    colors.warning
+                };
+                if (8..12).contains(&dy) {
+                    fill(&mut row[118..126], color);
+                }
+                if (7..14).contains(&dy) {
+                    text(row, 13, dy - 7, &line[..5], colors.text);
+                    text(row, 69, dy - 7, &line[6..13], color);
+                    let battery = &line[21..];
+                    text(
+                        row,
+                        126,
+                        dy - 7,
+                        battery,
+                        if battery[3] == b'-' {
+                            colors.secondary
+                        } else if low[usize::from(y >= 44)] {
+                            colors.warning
+                        } else {
+                            colors.text
+                        },
+                    );
+                }
+            }
+            70..=76 => text(row, 8, y - 70, &lines[3], colors.secondary),
+            _ => {}
+        }
+        if (67..=78).contains(&y)
+            && let Some(timer) = timer
+        {
+            timer.draw(row, y, colors);
+        }
     }
 }

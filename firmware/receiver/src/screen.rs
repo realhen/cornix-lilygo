@@ -7,29 +7,21 @@ use esp_hal::{
     gpio::{Input, Output},
     spi::master::Spi,
 };
-use esp32_rmk_dongle_core::{ButtonAction, HEIGHT, PairButton, ReceiverStatus, Side, WIDTH};
+use esp32_rmk_dongle_core::{ButtonAction, PairButton, ReceiverStatus, Side, WIDTH};
 use rmk::event::{
-    ConnectionStatusChangeEvent, LayerChangeEvent, PeripheralBatteryEvent,
-    PeripheralConnectedEvent, SleepStateEvent,
+    LayerChangeEvent, PeripheralBatteryEvent, PeripheralConnectedEvent, SleepStateEvent,
 };
 use rmk::macros::processor;
 use rmk::types::{battery::BatteryStatus, connection::UsbState};
 
-use crate::frame::{Countdown, FOOTER_Y, Theme, ThemePicker, render_row};
-
-#[derive(PartialEq, Eq)]
-struct Frame {
-    lines: [[u8; 25]; 4],
-    timer: Option<Countdown>,
-    theme: Theme,
-}
+use crate::frame::{Countdown, Frame, ThemePicker, low_battery};
 
 // RMK user slots 0xe0/0xe1 hold bonds and 0xe2 holds the sleep profile.
 const THEME_SLOT: u8 = 0xe3;
 const X_OFFSET: u16 = 1;
 const Y_OFFSET: u16 = 26;
 
-#[processor(subscribe = [LayerChangeEvent, PeripheralConnectedEvent, PeripheralBatteryEvent, SleepStateEvent, ConnectionStatusChangeEvent], poll_interval = 40)]
+#[processor(subscribe = [LayerChangeEvent, PeripheralConnectedEvent, PeripheralBatteryEvent, SleepStateEvent], poll_interval = 40)]
 pub struct LilyScreen {
     spi: Spi<'static, Blocking>,
     cs: Output<'static>,
@@ -41,6 +33,8 @@ pub struct LilyScreen {
     themes: ThemePicker,
     status: ReceiverStatus,
     previous: Option<Frame>,
+    low: [bool; 2],
+    retry_after: u64,
 }
 
 impl LilyScreen {
@@ -63,6 +57,8 @@ impl LilyScreen {
             themes: ThemePicker::default(),
             status: ReceiverStatus::default(),
             previous: None,
+            low: [false; 2],
+            retry_after: 0,
         };
         // RMK builds processors before starting its transport and input tasks.
         // Complete the power-on sequence here, before the first USB request.
@@ -70,6 +66,7 @@ impl LilyScreen {
             let frame = Frame {
                 lines: panel.status.render_text(),
                 timer: None,
+                low: [false; 2],
                 theme: panel.themes.current,
             };
             if panel.lines(&frame).await {
@@ -156,44 +153,42 @@ impl LilyScreen {
     }
 
     async fn lines(&mut self, frame: &Frame) -> bool {
-        // A timer tick needs just the footer. Keep the first frame and retries full.
-        let start = if self
-            .previous
-            .as_ref()
-            .is_some_and(|p| p.theme == frame.theme && p.lines[..3] == frame.lines[..3])
-        {
-            FOOTER_Y
-        } else {
-            0
-        };
+        let rows = frame.changed_rows(self.previous.as_ref());
+        if rows.is_empty() {
+            return true;
+        }
         // One inclusive landscape window and one RAMWR. SPI2 is dedicated
         // to this panel. Leave CS asserted across yields, with SCK idle.
         let x_end = X_OFFSET + WIDTH as u16 - 1;
-        let y_end = Y_OFFSET + HEIGHT as u16 - 1;
+        let y_end = Y_OFFSET + rows.end as u16 - 1;
         if !self.command(0x2a, &[0, X_OFFSET as u8, 0, x_end as u8])
-            || !self.command(0x2b, &[0, (Y_OFFSET + start as u16) as u8, 0, y_end as u8])
+            || !self.command(
+                0x2b,
+                &[0, (Y_OFFSET + rows.start as u16) as u8, 0, y_end as u8],
+            )
         {
             return false;
         }
         self.cs.set_low();
         self.dc.set_low();
-        let ok = self.stream_frame(frame, start).await;
+        let ok = self.stream_frame(frame, rows).await;
         self.cs.set_high();
         ok
     }
 
-    async fn stream_frame(&mut self, frame: &Frame, start: usize) -> bool {
+    async fn stream_frame(&mut self, frame: &Frame, rows: core::ops::Range<usize>) -> bool {
         if self.spi.write(&[0x2c]).is_err() || self.spi.flush().is_err() {
             return false;
         }
         self.dc.set_high();
         let mut row = [0; WIDTH * 2];
-        for y in start..HEIGHT {
-            render_row(&frame.lines, frame.timer, frame.theme, y, &mut row);
+        let end = rows.end;
+        for y in rows {
+            frame.render_row(y, &mut row);
             if self.spi.write(&row).is_err() || self.spi.flush().is_err() {
                 return false;
             }
-            if y % 4 == 3 && y + 1 < HEIGHT {
+            if y % 4 == 3 && y + 1 < end {
                 rmk::embassy_futures::yield_now().await;
             }
         }
@@ -207,6 +202,9 @@ impl LilyScreen {
     async fn on_peripheral_connected_event(&mut self, ev: PeripheralConnectedEvent) {
         if let Some(side) = side(ev.id) {
             self.status.set_link(side, ev.connected);
+            if !ev.connected {
+                self.low[ev.id] = false;
+            }
         }
     }
 
@@ -219,6 +217,9 @@ impl LilyScreen {
         ) = (side(ev.id), ev.state.0)
         {
             self.status.set_battery(side, level);
+        } else if let Some(side) = side(ev.id) {
+            self.status.clear_battery(side);
+            self.low[ev.id] = false;
         }
     }
 
@@ -252,13 +253,9 @@ impl LilyScreen {
 
     async fn on_sleep_state_event(&mut self, event: SleepStateEvent) {
         self.status.sleeping = event.0;
-        self.refresh().await;
     }
 
-    async fn on_connection_status_change_event(&mut self, _event: ConnectionStatusChangeEvent) {
-        self.refresh().await;
-    }
-
+    // Only the poll draws. BLE event handlers update the snapshot above.
     async fn refresh(&mut self) {
         self.status.pairing_seconds = rmk::cornix_commissioning::seconds_left();
         self.status.usb_ready = matches!(
@@ -271,6 +268,27 @@ impl LilyScreen {
             status::LINKS.load(core::sync::atomic::Ordering::Relaxed),
             ready,
         );
+        for (id, side) in [Side::Left, Side::Right].into_iter().enumerate() {
+            if ready & (1 << id) == 0 {
+                self.low[id] = false;
+                continue;
+            }
+            let reading = status::power(id);
+            let expired = reading.is_none() && status::expired(id);
+            let level = if expired {
+                None
+            } else {
+                reading
+                    .map(|r| r.level)
+                    .or(self.status.peer(side).battery_percent)
+            };
+            self.low[id] = low_battery(self.low[id], level);
+            crate::frame::apply_power(
+                &mut lines[id + 1],
+                reading.map(|r| (r.flags, r.level)),
+                expired,
+            );
+        }
         if self.status.pairing_seconds == 0
             && self.pair_button.pairing_prompt(Instant::now().as_millis())
         {
@@ -281,13 +299,17 @@ impl LilyScreen {
             lines,
             timer,
             theme: self.themes.current,
+            low: self.low,
         };
-        if self.previous.as_ref() != Some(&frame) {
+        if Instant::now().as_millis() >= self.retry_after && self.previous.as_ref() != Some(&frame)
+        {
             if self.lines(&frame).await {
                 self.previous = Some(frame);
                 self.backlight.set_low();
             } else {
                 self.previous = None;
+                // Back off a failing panel while BOOT and radio events keep working.
+                self.retry_after = Instant::now().as_millis() + 1000;
             }
         }
     }

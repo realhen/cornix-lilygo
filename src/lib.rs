@@ -48,6 +48,10 @@ impl ReceiverStatus {
         peer.connected = connected;
     }
 
+    pub fn clear_battery(&mut self, side: Side) {
+        self.peers[side.index()].battery_percent = None;
+    }
+
     pub fn set_battery(&mut self, side: Side, percent: u8) {
         let peer = &mut self.peers[side.index()];
         if peer.connected && percent <= 100 {

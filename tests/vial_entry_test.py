@@ -48,6 +48,8 @@ class Receiver:
         elif data[:6] == b"\x02\xf0CNX?":
             result = cmd + b"CNX1" + struct.pack("<II7BI", 100, 2, 0, 0, 3, 3, 3,
                                                   self.idle, 3 if self.idle and self.mode!=0 and not self.fixed and self.fault != "mask" else 0, self.time)
+        elif data[:6] == b"\x02\xf0CNP?":
+            result = cmd + b"CNP1" + struct.pack("<HHBBBHBBH",4110,4100,92,3,6,1,27,8,4)*2
         elif data[:6] == b"\x02\xf0CNB?":
             result = cmd + b"CNB1" + bytes([3,3,3,3,0,0]) + struct.pack("<BBII",5,0,10,100)*2
         elif data[:6] == b"\x02\xf0CNT?":
@@ -75,6 +77,8 @@ class Receiver:
                 result[off]=value
             result=bytes(result)
         else:
+            if data[:6] == b"\x02\xf0CNS?":
+                return data
             raise AssertionError("Unexpected HID request")
         return result.ljust(32, b"\0")
 
@@ -83,14 +87,14 @@ class Receiver:
 
 
 class VialEntryTest(unittest.TestCase):
-    def run_entry(self, fake):
+    def run_entry(self, fake, explicit=True):
         interface = dict(product_string="ESP32 RMK Dongle", usage_page=0xff60, usage=0x61, path=b"receiver")
         hid = types.SimpleNamespace(enumerate=lambda *args: [interface], device=lambda: fake)
         mode = "--require-idle" if fake.idle else "--require-active"
         script = str(ROOT / "scripts/check_lilygo_vial.py")
         with patch.dict(sys.modules, {"hid": hid}), \
              patch("subprocess.check_output",return_value="ESP32 RMK Dongle@00123400 "), \
-             patch("time.sleep"), patch.object(sys, "argv",[script,"--split","--require-secure",mode]+(["--settings"] if fake.fixed or fake.balanced else [])), \
+             patch("time.sleep"), patch.object(sys, "argv",[script,"--split","--power","--require-secure",mode]+(["--settings"] if explicit and (fake.fixed or fake.balanced) else [])), \
              contextlib.redirect_stdout(io.StringIO()):
             runpy.run_path(script, run_name="__main__")
 
@@ -99,7 +103,7 @@ class VialEntryTest(unittest.TestCase):
             fake = Receiver(idle)
             self.run_entry(fake)
             self.assertTrue(fake.closed)
-            for ext in (b"CNX?", b"CNT?", b"CNB?"):
+            for ext in (b"CNX?", b"CNT?", b"CNB?", b"CNP?"):
                 self.assertIn(b"\x02\xf0"+ext,fake.seen)
 
     def test_balanced_profiles_through_entry_point(self):
@@ -109,6 +113,11 @@ class VialEntryTest(unittest.TestCase):
                            (True,(13,1)),(False,(13,3))]:
             with self.subTest(idle=idle,fault=fault), self.assertRaises(SystemExit):
                 self.run_entry(Receiver(idle=idle,balanced=True,fault=fault))
+
+    def test_detect_profile_before_asserting_timing(self):
+        for idle in (False, True):
+            for mode in range(3):
+                self.run_entry(Receiver(idle=idle,balanced=True,mode=mode),explicit=False)
 
     def test_receiver_profiles(self):
         for mode in range(3):

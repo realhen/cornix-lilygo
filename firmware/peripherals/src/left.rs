@@ -9,6 +9,8 @@ use rmk::macros::rmk_peripheral;
 mod keyboard_peripheral {
     #[register_processor]
     fn gpio_wake() -> crate::wake::Wake {
-        crate::wake::Wake::init()
+        // Set only from an independent reference measurement on this half.
+        const OFFSET_MV: i16 = 0;
+        crate::wake::Wake::init(p.P1_09, p.P0_13, OFFSET_MV)
     }
 }

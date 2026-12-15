@@ -1,0 +1,632 @@
+--- a/rmk/src/cornix_commissioning.rs
++++ b/rmk/src/cornix_commissioning.rs
+@@ -58,6 +58,40 @@
+     use embassy_sync::blocking_mutex::Mutex;
+
+     use super::links::{self, Link, Stage};
++    use super::{health::Health,power::Reading};
++    static HEALTH: Mutex<crate::RawMutex, Cell<[Health; 2]>> = Mutex::new(Cell::new([Health::EMPTY;2]));
++
++    pub(crate) fn health(id:usize, f:impl FnOnce(&mut Health)){
++        HEALTH.lock(|cell|{
++            let mut h=cell.get();
++            f(&mut h[id]);
++            cell.set(h);
++        });
++    }
++
++    pub(crate) fn sample(id:usize,reading:Option<Reading>){
++        health(id,|h| h.sample=reading.map(|r|(now(),r)));
++    }
++
++    pub fn power(id:usize)->Option<Reading>{
++        HEALTH.lock(|cell|cell.get()[id].current(now()))
++    }
++
++    pub fn expired(id:usize)->bool{
++        HEALTH.lock(|cell|{
++            let h=cell.get()[id];
++            h.sample.is_some() && h.current(now()).is_none()
++        })
++    }
++
++    pub(crate) fn power_snapshot(out:&mut [u8]){
++        out[2..6].copy_from_slice(b"CNP1");
++        let current=HEALTH.lock(|cell|cell.get());
++        let time=now();
++        current[0].encode(time,&mut out[6..19]);
++        current[1].encode(time,&mut out[19..32]);
++    }
++
+     static SESSIONS: Mutex<crate::RawMutex, Cell<[Link; 2]>> = Mutex::new(Cell::new([Link::EMPTY; 2]));
+
+     fn now() -> u64 {
+@@ -85,6 +119,9 @@
+     }
+
+     pub(crate) fn stop(id: usize, reason: u8) {
++        let ready=input_ready() & (1<<id)!=0;
++        let pending=LINKS_TIMING.lock(|cell|cell.get()[id].phase==super::timing::Phase::Pending);
++        health(id, |h| h.stop(now(),ready,crate::state::current_sleep_state(),pending));
+         change(id, |link| link.stop(now(), reason));
+         DROPS.fetch_add(1, Relaxed);
+         LINKS.fetch_and(!(1 << id), Relaxed);
+@@ -104,6 +141,9 @@
+     static LINKS_TIMING: Mutex<crate::RawMutex, Cell<[Tracker; 2]>> = Mutex::new(Cell::new([Tracker::EMPTY; 2]));
+
+     pub(crate) fn record_timing(id: usize, t: Tracker) {
++        if t.phase==super::timing::Phase::Pending {
++            health(id, |h| h.change=Some((now(),crate::state::current_sleep_state())));
++        }
+         LINKS_TIMING.lock(|cell| {
+             let mut links = cell.get();
+             links[id] = t;
+@@ -143,6 +183,7 @@
+     }
+     pub fn snapshot(out: &mut [u8]) {
+         out[2..6].copy_from_slice(b"CNX1");
++        out[30..32].copy_from_slice(b"P1");
+         out[6..10].copy_from_slice(&POLLS.load(Relaxed).to_le_bytes());
+         out[10..14].copy_from_slice(&SCANS.load(Relaxed).to_le_bytes());
+         out[14..21].copy_from_slice(&[BUTTON.load(Relaxed), super::seconds_left(), ENROLLED.load(Relaxed),
+@@ -152,3 +193,13 @@
+         out[21..25].copy_from_slice(&(embassy_time::Instant::now().as_millis() as u32).to_le_bytes());
+     }
+ }
++
++#[path = "cornix_power.rs"]
++pub mod power;
++#[cfg(all(feature = "nrf52840_ble", not(feature = "split_usb_receiver")))]
++#[path = "cornix_sensor.rs"]
++pub mod sensor;
++
++#[cfg(feature = "split_usb_receiver")]
++#[path = "cornix_health.rs"]
++pub(crate) mod health;
+--- /dev/null
++++ b/rmk/src/cornix_health.rs
+@@ -0,0 +1,65 @@
++//! Per-side, in-RAM diagnostic history. Only established sessions count as link losses.
++use super::power::{Reading, STALE_SECONDS};
++
++#[derive(Clone, Copy)]
++pub struct Health {
++    pub sample: Option<(u64, Reading)>,
++    pub losses: u16,
++    pub last_loss: u64,
++    pub detail: u8,
++    pub reason: u8,
++    pub exit: u8,
++    pub hci: u8,
++    pub change: Option<(u64, bool)>,
++}
++
++impl Health {
++    pub const EMPTY: Self = Self {
++        sample: None,
++        losses: 0,
++        last_loss: 0,
++        detail: 0,
++        reason: 0,
++        exit: 0,
++        hci: 0,
++        change: None,
++    };
++
++    pub fn stop(&mut self, now: u64, ready: bool, sleeping: bool, pending: bool) {
++        if ready {
++            self.losses = self.losses.saturating_add(1);
++            self.reason = self.hci;
++            self.last_loss = now;
++            // Correlation only. A drop near an update may have unrelated causes.
++            let transition = self
++                .change
++                .filter(|(at, _)| pending || now.saturating_sub(*at) <= 12000)
++                .map_or(0, |(_, toward_sleep)| if toward_sleep { 2 } else { 4 });
++            self.detail = (self.exit << 4) | transition | (sleeping as u8) | ((pending as u8) << 3);
++        }
++        self.exit = 0;
++        self.hci = 0;
++        self.sample = None;
++        self.change = None;
++    }
++
++    pub fn current(&self, now: u64) -> Option<Reading> {
++        self.sample
++            .filter(|(at, _)| now.saturating_sub(*at) < STALE_SECONDS * 1000)
++            .map(|(_, r)| r)
++    }
++
++    pub fn encode(&self, now: u64, out: &mut [u8]) {
++        out[..7].copy_from_slice(&[0, 0, 0, 0, 255, 0, 255]);
++        if let Some((at, r)) = self.sample {
++            out[..6].copy_from_slice(&r.encode());
++            out[6] = (now.saturating_sub(at) / 1000).min(254) as u8;
++        }
++        out[7..9].copy_from_slice(&self.losses.to_le_bytes());
++        out[9] = self.detail;
++        out[10] = self.reason;
++        out[11..13].copy_from_slice(
++            &((now.saturating_sub(self.last_loss) / 1000).min(65535) as u16).to_le_bytes(),
++        );
++    }
++}
+--- a/rmk/src/cornix_held.rs
++++ b/rmk/src/cornix_held.rs
+@@ -5,6 +5,10 @@
+ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+ static DOWN: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
++
++pub(crate) fn any_down() -> bool {
++    DOWN.iter().any(|bits| bits.load(Relaxed) != 0)
++}
+
+ fn position(side: usize, input: KeyboardEvent) -> Option<u32> {
+     match input.source {
+--- /dev/null
++++ b/rmk/src/cornix_power.rs
+@@ -0,0 +1,125 @@
++//! Voltage observations and estimates are separate. No charging decisions are made here.
++pub const USB: u8 = 1;
++pub const CHARGING: u8 = 2;
++pub const STALE_SECONDS: u64 = 95;
++
++// Rested single-cell reference, rounded to mV. Analog Devices AN4189,
++// Table 1. This estimates capacity and never controls charging.
++const CURVE: [(u16, u8); 21] = [
++    (3306, 0),
++    (3675, 5),
++    (3687, 10),
++    (3710, 15),
++    (3741, 20),
++    (3762, 25),
++    (3775, 30),
++    (3784, 35),
++    (3793, 40),
++    (3806, 45),
++    (3821, 50),
++    (3841, 55),
++    (3884, 60),
++    (3918, 65),
++    (3945, 70),
++    (3975, 75),
++    (4008, 80),
++    (4045, 85),
++    (4086, 90),
++    (4129, 95),
++    (4177, 100),
++];
++
++pub fn percent(mv: u16) -> u8 {
++    for pair in CURVE.windows(2) {
++        let ((a, lo), (b, hi)) = (pair[0], pair[1]);
++        if mv < b {
++            let span = b - a;
++            return lo + ((mv.saturating_sub(a) * u16::from(hi - lo) + span / 2) / span) as u8;
++        }
++    }
++    100
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct Reading {
++    pub raw: u16,
++    pub filtered: u16,
++    pub level: u8,
++    pub flags: u8,
++}
++impl Reading {
++    pub fn encode(self) -> [u8; 6] {
++        let [a, b] = self.raw.to_le_bytes();
++        let [c, d] = self.filtered.to_le_bytes();
++        [a, b, c, d, self.level, self.flags]
++    }
++    pub fn decode([a, b, c, d, level, flags]: [u8; 6]) -> Option<Self> {
++        let raw = u16::from_le_bytes([a, b]);
++        let filtered = u16::from_le_bytes([c, d]);
++        ((2500..=4600).contains(&raw)
++            && (2400..=4700).contains(&filtered)
++            && level <= 100
++            && flags <= (USB | CHARGING))
++            .then_some(Self {
++                raw,
++                filtered,
++                level,
++                flags,
++            })
++    }
++}
++
++#[derive(Default)]
++pub struct Gauge {
++    history: [u16; 3],
++    idx: usize,
++    latest: Option<Reading>,
++}
++impl Gauge {
++    pub fn new() -> Self {
++        Self::default()
++    }
++    // Offset is measured independently on each board against a reference
++    // meter. Don't infer it from a USB attachment or charge termination.
++    pub fn sample(&mut self, raw: u16, flags: u8, offset: i16) -> Option<Reading> {
++        if !(2500..=4600).contains(&raw) || !(-100..=100).contains(&offset) || flags > 3 {
++            return None;
++        }
++        let mv = raw.saturating_add_signed(offset);
++        let previous = self.latest.filter(|r| r.flags == flags);
++        if previous.is_none() {
++            self.history = [mv; 3];
++        }
++        self.history[self.idx] = mv;
++        self.idx = (self.idx + 1) % 3;
++        let mut sorted = self.history;
++        sorted.sort_unstable();
++        let median = sorted[1];
++        // A sustained large step has already survived the median. Follow it
++        // immediately rather than smearing it over several minutes.
++        let mut filtered = previous.map_or(median, |r| {
++            if r.filtered.abs_diff(median) >= 60 {
++                median
++            } else {
++                (3 * r.filtered + median + 2) / 4
++            }
++        });
++        // Don't conceal a low cell behind multiple minutes of smoothing.
++        if mv <= 3687 {
++            filtered = mv;
++        }
++        let mut level = percent(filtered);
++        if let Some(last) = previous {
++            if level.abs_diff(last.level) == 1 && level > 10 && level < 100 {
++                level = last.level;
++            }
++        }
++        self.latest = Some(Reading {
++            raw,
++            filtered,
++            level,
++            flags,
++        });
++        self.latest
++    }
++}
+--- /dev/null
++++ b/rmk/src/cornix_sensor.rs
+@@ -0,0 +1,71 @@
++//! Enabled only by the Cornix LP board initializer. Other RMK boards keep their existing sensor.
++use super::power::{CHARGING, Gauge, Reading};
++use core::cell::RefCell;
++use embassy_sync::blocking_mutex::Mutex;
++use rmk_types::battery::{BatteryStatus, ChargeState};
++
++struct Sensor {
++    gauge: Gauge,
++    offset: i16,
++    flags: u8,
++    last: Option<Reading>,
++}
++static SENSOR: Mutex<crate::RawMutex, RefCell<Option<Sensor>>> = Mutex::new(RefCell::new(None));
++
++pub fn init(flags: u8, offset: i16) {
++    SENSOR.lock(|s| {
++        *s.borrow_mut() = Some(Sensor {
++            gauge: Gauge::new(),
++            flags,
++            offset,
++            last: None,
++        })
++    });
++}
++
++pub fn pins(flags: u8) {
++    let changed = SENSOR.lock(|s| {
++        let mut guard = s.borrow_mut();
++        let sensor = guard.as_mut()?;
++        if sensor.flags == flags {
++            return None;
++        }
++        sensor.flags = flags;
++        let reading = sensor.last.as_mut()?;
++        reading.flags = flags;
++        Some(status(*reading))
++    });
++    // A power edge updates the indicators now. Only ADC samples advance the filter.
++    if let Some(value) = changed {
++        crate::event::publish_event(crate::event::BatteryStatusEvent::from(value));
++    }
++}
++
++pub(crate) fn observe(mv: u16) -> Option<BatteryStatus> {
++    SENSOR.lock(|s| {
++        let mut guard = s.borrow_mut();
++        let sensor = guard.as_mut()?;
++        if let Some(r) = sensor.gauge.sample(mv, sensor.flags, sensor.offset) {
++            sensor.last = Some(r);
++            Some(status(r))
++        } else {
++            sensor.last = None;
++            Some(BatteryStatus::Unavailable)
++        }
++    })
++}
++
++fn status(r: Reading) -> BatteryStatus {
++    BatteryStatus::Available {
++        level: Some(r.level),
++        charge_state: if r.flags & CHARGING != 0 {
++            ChargeState::Charging
++        } else {
++            ChargeState::Unknown
++        },
++    }
++}
++
++pub(crate) fn latest() -> Option<Reading> {
++    SENSOR.lock(|s| s.borrow().as_ref()?.last)
++}
+--- a/rmk/src/host/via/mod.rs
++++ b/rmk/src/host/via/mod.rs
+@@ -63,13 +63,18 @@
+             }
+             ViaCommand::GetKeyboardValue => {
+                 #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                if report.output_data[1..6] == *b"\xf0CNP?" {
++                    crate::cornix_commissioning::status::power_snapshot(&mut report.input_data);
++                    return;
++                }
++                #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+                 if report.output_data[1..6] == *b"\xf0CNS?" {
+                     crate::sleep::idle::snapshot(&mut report.input_data, 0);
+                     for id in 0..2 {
+                         if let Some(rmk_types::battery::BatteryStatus::Available { level: Some(level), .. }) =
+                             crate::state::current_peripheral_battery_status(id)
+                         {
+-                            if level <= 100 {
++                            if level <= 100 && !crate::cornix_commissioning::status::expired(id) {
+                                 report.input_data[11 + id] = level;
+                             }
+                         }
+--- a/rmk/src/input_device/battery.rs
++++ b/rmk/src/input_device/battery.rs
+@@ -119,6 +119,15 @@
+         let val = event.0;
+         trace!("Detected battery ADC value: {:?}", val);
+
++        #[cfg(all(feature = "cornix_provisioned", feature = "nrf52840_ble", not(feature = "split_usb_receiver")))]
++        if let Some((measured, total)) = self.adc_divider {
++            let mv = u64::from(val) * u64::from(total.get()) / u64::from(measured.get());
++            if let Some(state) = crate::cornix_commissioning::sensor::observe(mv as u16) {
++                // Periodic heartbeat includes raw voltage, even while charging or at a steady percentage.
++                self.commit(state);
++                return;
++            }
++        }
+         let Some(battery_percent) = self.get_battery_percent(val) else {
+             return;
+         };
+--- a/rmk/src/sleep.rs
++++ b/rmk/src/sleep.rs
+@@ -76,6 +76,8 @@
+             #[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver")))]
+             let idle_timeout = _idle_timeout;
+             match select(SLEEP_INPUT.wait(), Timer::after(idle_timeout)).await {
++                #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                Either::Second(_) if crate::cornix_commissioning::held::any_down() => continue,
+                 Either::First(true) | Either::Second(_) => break,
+                 Either::First(false) => debug!("Activity detected, resetting sleep timeout"),
+             }
+--- a/rmk/src/split/ble/central.rs
++++ b/rmk/src/split/ble/central.rs
+@@ -573,8 +573,13 @@
+     #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating")))]
+     let done = TimingSignal::new();
+     let (Either3::First(e) | Either3::Second(e) | Either3::Third(e)) = select3(
+-        ble_central_task(&client, conn, #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating")))] &done),
+-        discover_and_run_manager(id, &client, matrix_config, #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))] conn),
++        ble_central_task(id, &client, conn, #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating")))] &done),
++        async {
++            let result = discover_and_run_manager(id, &client, matrix_config, #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))] conn).await;
++            #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++            bench::health(id, |h| h.exit = 3);
++            result
++        },
+         #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating")))]
+         track_timing(stack, conn, id, &done),
+         #[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating"))))]
+@@ -646,6 +651,22 @@
+                 continue;
+             }
+         }
++        // Both halves see the same sleep edge. Serialize slowdowns on the S3's
++        // single controller, without queuing active-speed updates behind them.
++        static SLEEP_UPDATE: embassy_sync::mutex::Mutex<crate::RawMutex, ()> =
++            embassy_sync::mutex::Mutex::new(());
++        let _sleep_guard = if sleeping {
++            let guard = SLEEP_UPDATE.lock().await;
++            let current = conn.params();
++            if !crate::state::current_sleep_state()
++                || target != crate::sleep::idle::timing(true)
++                || units(current.conn_interval, current.peripheral_latency, current.supervision_timeout) != actual {
++                continue;
++            }
++            Some(guard)
++        } else {
++            None
++        };
+         // Keep at most one submitted procedure per link while awaiting the
+         // controller. The key and USB tasks run independently during this wait.
+         done.reset();
+@@ -672,7 +693,11 @@
+                 code
+             }
+             Err(BleHostError::BleHost(Error::Hci(e))) => e.into(),
+-            Err(BleHostError::BleHost(Error::Disconnected)) => return Ok(()),
++            Err(BleHostError::BleHost(Error::Disconnected)) => {
++                // Let the event reader collect the HCI reason before falling back.
++                Timer::after_millis(50).await;
++                return Ok(());
++            }
+             Err(BleHostError::BleHost(_)) => 0xfe,
+             Err(BleHostError::Controller(_)) => 0xff,
+         };
+@@ -681,6 +706,7 @@
+ }
+
+ async fn ble_central_task<'a, C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool>(
++    _id: usize,
+     client: &GattClient<'a, C, P, 10>,
+     conn: &Connection<'a, P>,
+     #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver", not(feature = "subrating")))] done: &TimingSignal,
+@@ -698,7 +724,10 @@
+             }
+             if let ConnectionEvent::Disconnected { reason } = event {
+                 #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+-                bench::LAST_REASON.store(reason.into_inner(), BENCH_ORDER);
++                {
++                    bench::LAST_REASON.store(reason.into_inner(), BENCH_ORDER);
++                    bench::health(_id, |h| { h.exit = 1; h.hci = reason.into_inner(); });
++                }
+                 info!("Connection lost: {:?}", reason);
+                 break;
+             }
+@@ -708,15 +737,22 @@
+                 | ConnectionEvent::PassKeyConfirm(_) | ConnectionEvent::PassKeyInput | ConnectionEvent::OobRequest)
+                 || !super::security::authorized(conn)
+             {
++                bench::health(_id, |h| h.exit = 4);
+                 conn.disconnect();
+                 break;
+             }
+         }
+     };
+
+-    match select(client.task(), conn_events).await {
+-        Either::First(e) => e,
+-        Either::Second(()) => Ok(()),
++    // Trouble wakes both futures on disconnect. Drain the controller reason
++    // before a simultaneous GATT task exit can cancel the event reader.
++    match select(conn_events, client.task()).await {
++        Either::First(()) => Ok(()),
++        Either::Second(e) => {
++            #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++            bench::health(_id, |h| h.exit = 2);
++            e
++        }
+     }
+ }
+
+--- a/rmk/src/split/driver.rs
++++ b/rmk/src/split/driver.rs
+@@ -210,7 +210,23 @@
+             }
+             // Non-key events are drop-on-full to keep the split read loop responsive.
+             SplitMessage::Pointing(e) => publish_event(e),
+-            SplitMessage::BatteryStatus(state) => crate::state::set_peripheral_battery(self.id, state.0),
++            #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++            SplitMessage::CornixPower(data) => {
++                use crate::cornix_commissioning::{power::{Reading, CHARGING}, status};
++                use rmk_types::battery::{BatteryStatus, ChargeState};
++                if let Some(r) = Reading::decode(data) {
++                    status::sample(self.id, Some(r));
++                    crate::state::set_peripheral_battery(self.id, BatteryStatus::Available {
++                        level: Some(r.level),
++                        charge_state: if r.flags & CHARGING != 0 { ChargeState::Charging } else { ChargeState::Unknown },
++                    });
++                }
++            }
++            SplitMessage::BatteryStatus(state) => {
++                #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++                crate::cornix_commissioning::status::sample(self.id, None);
++                crate::state::set_peripheral_battery(self.id, state.0);
++            }
+             #[cfg(feature = "dfu_split")]
+             SplitMessage::FirmwareHashResponse(hash) => {
+                 info!("dfu_split: stale hash response ({:#x}) in event loop", hash);
+--- a/rmk/src/split/mod.rs
++++ b/rmk/src/split/mod.rs
+@@ -103,6 +103,9 @@
+     /// Central → Peripheral: request system reset.
+     #[cfg(feature = "dfu_split")]
+     SystemReset,
++    // Append only, leaving legacy event discriminants intact.
++    #[cfg(feature = "cornix_provisioned")]
++    CornixPower([u8; 6]),
+ }
+
+ // -----------------------------------------------------------------------
+--- a/rmk/src/split/peripheral.rs
++++ b/rmk/src/split/peripheral.rs
+@@ -80,6 +80,14 @@
+     }
+ }
+
++fn battery_message(event: BatteryStatusEvent) -> SplitMessage {
++    #[cfg(all(feature = "cornix_provisioned", feature = "nrf52840_ble", not(feature = "split_usb_receiver")))]
++    if let Some(reading) = crate::cornix_commissioning::sensor::latest() {
++        return SplitMessage::CornixPower(reading.encode());
++    }
++    SplitMessage::BatteryStatus(event)
++}
++
+ /// The split peripheral instance.
+ pub(crate) struct SplitPeripheral<S: SplitWriter + SplitReader> {
+     split_driver: S,
+@@ -116,7 +124,7 @@
+                 crate::select_biased_with_feature! {
+                     e = key_sub.next_message_pure().fuse() => SplitMessage::Key(e),
+                     e = pointing_sub.next_message_pure().fuse() => SplitMessage::Pointing(e),
+-                    e = battery_sub.next_event().fuse() => SplitMessage::BatteryStatus(e),
++                    e = battery_sub.next_event().fuse() => battery_message(e),
+                 }
+             };
+
+@@ -129,7 +137,7 @@
+                             update_status(|c| *c = status);
+                             // Report cached battery status when the central synchronizes its state.
+                             self.split_driver
+-                                .write(&SplitMessage::BatteryStatus(
++                                .write(&battery_message(
+                                     crate::input_device::battery::current_battery_status().into(),
+                                 ))
+                                 .await
+--- a/rmk-macro/src/codegen/input_device/adc.rs
++++ b/rmk-macro/src/codegen/input_device/adc.rs
+@@ -63,6 +63,23 @@
+                 });
+             }
+
++            // Cornix LP uses a dedicated, divided battery input. Extend acquisition
++            // time and average a hardware burst without changing the 30 s cadence.
++            let cornix_adc = joystick_config.is_empty() && battery_adc.is_some_and(|adc|
++                adc.pin == "P0_05" && adc.divider_measured == 2000 && adc.divider_total == 2806);
++            let adc_setup = if cornix_adc {
++                quote! {
++                    let mut saadc_config = saadc::Config::default();
++                    saadc_config.oversample = saadc::Oversample::Over16x;
++                    let mut channels = [#(#channel_cfg),*];
++                    channels[0].time = saadc::Time::_40US;
++                }
++            } else {
++                quote! {
++                    let saadc_config = saadc::Config::default();
++                    let channels = [#(#channel_cfg),*];
++                }
++            };
+             if !channel_cfg.is_empty() {
+                 let light_sleep_option = if let Some(light_sleep_interval) = light_sleep {
+                     quote! {Some(Duration::from_millis(#light_sleep_interval as u64))}
+@@ -77,10 +94,10 @@
+                         ::embassy_nrf::bind_interrupts!(struct SaadcIrqs {
+                             SAADC => ::embassy_nrf::saadc::InterruptHandler;
+                         });
+-                        let saadc_config = saadc::Config::default();
++                        #adc_setup
+                         embassy_nrf::interrupt::SAADC.set_priority(embassy_nrf::interrupt::Priority::P3);
+
+-                        let adc = saadc::Saadc::new(p.SAADC, SaadcIrqs, saadc_config, [#(#channel_cfg),*]);
++                        let adc = saadc::Saadc::new(p.SAADC, SaadcIrqs, saadc_config, channels);
+                         adc.calibrate().await;
+
+                         rmk::input_device::adc::NrfAdc::new(

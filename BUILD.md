@@ -89,9 +89,15 @@ After both links work, test each side alone, then left Shift with right-hand let
 
 ## Security and recovery
 
-### Updating the USB name on an existing standard receiver
+### Updating an existing standard Cornix set
 
-The new USB product is **ESP32 RMK Dongle**. The VID, PID, Vial identity, storage layout and split protocol are unchanged. Use a fresh build with your existing private addresses and bonds. Keep a verified backup and export your Vial layout first. If your installed partition map matches this build, only the personalized `esp32-rmk-dongle.app.bin` at `0x10000` needs updating. Leave the bootloader, partition table and both halves alone. Keep using the previous firmware if you cannot recover the original credentials. For a single-keyboard experimental build, use its [matching owner directory and builder](tools/dongle/README.md) instead.
+The USB product name is **ESP32 RMK Dongle**. The VID, PID, Vial identity and storage layout are unchanged. Back up the devices and export your Vial layout first. Use your original private addresses and bonds for all three images. If you cannot recover those credentials, keep your previous firmware.
+
+1. Update the receiver first. If the bootloader and partition map match, write only the personalized `esp32-rmk-dongle.app.bin` at `0x10000`. Keep the existing bootloader, partition table and settings. The receiver accepts the previous battery messages.
+2. For voltage and charging diagnostics, install the matching left and right UF2s on their respective halves. The new halves send an extended power message that older receivers do not understand. A receiver-only rename does not provide these readings.
+3. Verify independent typing and cross-half modifiers. Plug each half into USB separately and check its supply indicators and voltage in the configurator. The charge signal can change before the next 30-second voltage sample.
+
+The [experimental single-keyboard build](tools/dongle/README.md) uses a separate owner directory and builder. Keep its firmware set separate.
 
 ### Pairing and recovery
 
@@ -105,4 +111,4 @@ To recover, use the verified full original backup belonging to this exact LilyGO
 
 - Run `python3 scripts/pages.py` after editing the standalone dashboard, then `python3 scripts/pages.py --check`. Pages serves only `docs/`. The production WebHID guard recognizes the canonical project URL and loopback preview. Forks should change the repository, origin and path together and regenerate the site.
 - Run `python3 web/browser_test.py` and `python3 web/browser_test.py --pages` for mocked WebHID tests. Neither opens a real USB device.
-- For a live read-only check on macOS, disconnect browser clients and run `python3 scripts/check_lilygo_vial.py --settings --split --require-secure --require-active`. Use `--require-idle` during sleep. Use the editor to verify actual characters. Counters alone cannot prove first-key delivery.
+- For a live read-only check on macOS, disconnect browser clients and run `python3 scripts/check_lilygo_vial.py --settings --split --require-secure --require-active`. Use `--require-idle` during sleep. Add `--power` on a compatible receiver for per-side voltage, charge signals and link losses. Use the editor to verify actual characters. Counters alone cannot prove first-key delivery.
