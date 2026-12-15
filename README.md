@@ -6,6 +6,8 @@ Use either half of a Cornix LP independently, or both together, through a LilyGO
 
 ![Six receiver display themes with battery readings and the sleep countdown](design/lilygo-colorways.png)
 
+**[Experimental single-keyboard receiver](tools/dongle/README.md)** supports replacing the paired keyboard with a five-second BOOT hold. It uses a separate build command. The standard build below retains its original enrollment process.
+
 ## Getting started
 
 **Already running this project's receiver firmware?** Open the [configurator](https://realhen.github.io/cornix-lilygo/) in desktop Chrome or Edge. Close Vial.rocks, select **Connect via USB**, then choose **Cornix Receiver**. Wait for **Live · USB**. Choose a profile, select **Save to receiver** and wait for storage readback and confirmation from both radios. Disconnect before opening Vial.rocks to remap keys, layers, encoders or macros. The dashboard can stay closed during normal use.

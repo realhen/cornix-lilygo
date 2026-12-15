@@ -15,7 +15,7 @@ from boards import BOARDS, builtin
 from generate import check, generate, require
 from import_rmk import load
 
-BASE='068b6c3a6a83e29ead769e53399e4a88bc2a6d87'
+BASE='2c9ab410af17e96a522015128d966f6064acdfdf'
 BOOT='bootloader/.pio/build/T-Dongle-S3/bootloader.bin'
 BOOT_HASH='2a71d69b471e20c2bac7fb469f3c6a807b3ebee780e348e5889db0da849ca363'
 

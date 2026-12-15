@@ -1,58 +1,74 @@
-# ESP32 RMK Dongle · Automatic connection prototype
+# ESP32 RMK Dongle · one paired keyboard
 
-Build the LilyGO T-Dongle S3 receiver once. Later, select a supported PCB and build just the two nRF52840 halves against an unused private slot. The receiver doesn't need the model name to understand key events. It sees the same logical positions from every compatible build.
+This experimental build pairs a LilyGO T-Dongle S3 with one split keyboard. It remembers both sides as a single identity. There is no list of remembered keyboards or automatic takeover. The standard Cornix build remains available separately.
 
-**This is an offline prototype.** No USB operation is part of the tools. No hardware trial has been performed with these changes. The existing Cornix firmware and its saved Vial layout use a different contract. Keep the working firmware and backups intact.
+## How the button works
 
-## How it works
+| Action | Expected behaviour |
+|---|---|
+| Start with no pairing record | Open a 30-second enrollment window once. |
+| Turn on a compatible keyboard | The first half that proves ownership selects the pair. Its sibling can join later. |
+| Sleep, switch off either side or unplug the receiver | The same keyboard remains selected, including when both halves are offline. |
+| Tap BOOT while running | Cycle the display theme as on main. |
+| Release an interrupted hold | Keep the current pairing. |
+| Hold BOOT for five seconds after normal startup | Disconnect both halves, release held inputs, clear the keyboard selection and open pairing for 30 seconds. |
+| Let pairing expire | Stay unpaired until another five-second hold. Rebooting does not extend the window. |
 
-1. The owner creates a local secret once. The builder derives one receiver address, six static peer addresses and one independent Bluetooth long-term key per half. It uses HMAC-SHA-256 with separate labels for addresses, epochs and keys. Addresses are public identifiers. The seed stays on the build computer.
-2. The receiver image carries three pairs of preauthorized addresses and keys. A half gets only its own key. A blank or incomplete receiver template fails closed. Keep personalized firmware, backups and the owner directory private. Anyone with the receiver image can extract all six keys.
-3. While disconnected, the receiver cycles between pairs, scanning for up to two seconds per pair plus a 250 ms retry delay. Discovery can take several seconds. A candidate reserves its slot until cleanup. The original encrypted-link proof must succeed before service discovery and key input. No open Bluetooth pairing, public shared key or approval by device name is used.
-4. Either half works alone. While either side is connected, the receiver searches only for the other side of the same pair. Turn off **both** halves of the current keyboard before switching. Leave the desired keyboard powered on. With more than one keyboard available at startup, scan order can decide which connects.
-5. Each half translates its physical switch coordinates into a shared 5 × 9 grid per side. RMK on the receiver applies one Vial layout, including layers, modifiers and two optional encoder positions. The screen uses RMK USB. The USB product name remains Cornix Receiver for continuity with the existing dashboard.
+A countdown appears during a hold. Keep the receiver plugged in. Holding BOOT during power-up is the board's firmware download gesture.
 
-## Build on the configured Mac
+The old keyboard is excluded for the first replacement window so it cannot immediately reclaim the receiver. A second deliberate hold while unpaired lets you enroll it again. For a predictable first enrollment, power on only the intended keyboard. If multiple eligible keyboards are advertising, the first successful encrypted handshake wins.
 
-Run from the extracted package root. Use an absolute, private owner path outside Git. Each output directory must be new. The local wrapper uses the existing pinned source clone, toolchains and verified bootloader. Set RMK_DONGLE_SOURCE and CORNIX_BUILD_TOOLS if you move them. See [source references](keyboard_profiles/SOURCES.md) for the base revision and pin data. On another machine, obtain the pinned clone and complete its toolchain and bootloader preparation first. The build scripts expect the existing offline dependency cache.
+## Security and compatibility
+
+The offline builder derives a separate receiver key from a private owner seed. Each keyboard gets an address pair and distinct left and right long-term keys. One bit of the address identifies the side. An advertising hint helps discovery. Only an authenticated, encrypted connection can create a saved pairing. A failed storage operation or invalid pairing record keeps input disabled until recovery. A hold clears the current selection. It does not revoke the owner's credentials, so a previously owned keyboard may be deliberately enrolled again.
+
+Only matching version 2 builds made with the same owner directory can enroll. Stock ZMK or RMK and the earlier three-slot build cannot join. Keep all personalized images private. Extracting a receiver's key would allow derivation of that owner's half keys. After compromise, use a new owner and rebuild all devices.
+
+The first switch to this protocol requires a new receiver application and both half images. Once installed, a new compatible keyboard only needs its own half images. To build a second physical copy of one model, give it another positive unit number such as `--unit 2`. Reusing a model and unit duplicates the identity.
+
+## What stays on the receiver
+
+- The pairing operation writes one checked record in RMK user slot `0xe4`. The timing profile and theme use `0xe2` and `0xe3`. There is no whole-storage erase in the pairing operation.
+- The receiver keeps the main branch's timing defaults, active and idle timing negotiation, per-profile timers, sleep countdown and six screen themes. The saved 15 ms awake and 50 ms asleep configuration is a custom profile. A new device still uses the standard default.
+- The shared Vial definition exposes 90 logical positions. Saved overrides for all 50 Cornix keys retain their original storage coordinates. Extra positions use separate rows that a legacy reader ignores. Remapping a shared position affects all keyboards using it. The Vial ID and compiled default layers differ from the standard receiver. Unlock positions are Q and W.
+- The Cornix display title and USB product name remain unchanged. No live settings were read for these tests. Export Vial and preserve the current firmware and settings before a hardware migration. Schema compatibility with the earlier pre-release three-slot prototype is not promised.
+
+## Build and check
+
+Run from the Git project root on the configured Mac. The generator stages the reviewed [main revision](https://github.com/realhen/cornix-lilygo/tree/2c9ab410af17e96a522015128d966f6064acdfdf) and applies this folder's extension in a new private build tree. It requires the pinned full Git history, local dependency cache, toolchains and verified bootloader described in [BUILD.md](../../BUILD.md). Set `CORNIX_BUILD_TOOLS` if the toolchain location differs. The commands never open USB.
 
 ```sh
 owner="$HOME/esp32-rmk-owner"
-bash universal/local.sh init --owner "$owner"
-bash universal/local.sh receiver --owner "$owner" --out "$HOME/rmk-usb-rx"
-bash universal/local.sh halves --owner "$owner" --slot 1 --model cornix --out "$HOME/rmk-usb-cornix"
+run=tools/dongle/universal/local.sh
+bash "$run" init --owner "$owner"
+bash "$run" receiver --owner "$owner" --out "$HOME/rmk-rx"
+bash "$run" halves --owner "$owner" --model cornix --out "$HOME/rmk-cornix"
 
-# Later, only these two halves need a new build.
-bash universal/local.sh halves --owner "$owner" --slot 2 --model corne --out "$HOME/rmk-usb-corne"
+# Later, with the same owner and receiver
+bash "$run" halves --owner "$owner" --model corne --out "$HOME/rmk-corne"
+python3 -B tools/dongle/universal/check.py --source . --owner "$owner" \
+  --receiver "$HOME/rmk-rx" --pairs "$HOME/rmk-cornix" "$HOME/rmk-corne"
 ```
 
-The private-release folder contains either a receiver application or two UF2s and a manifest. Keep the entire owner directory backed up, including slot assignments. Rebuilding the same slot and model reproduces its identities. Assign a separate slot to each physical keyboard, even if both use the same model. Copying a slot to another board creates indistinguishable credentials. Slot reassignment to another model is blocked. Replacing a compromised credential or increasing capacity currently requires rebuilding the receiver. A new owner directory changes every key.
+Keep the owner directory backed up. Each output must be a fresh directory outside Git. The private-release directory contains the application or two UF2 files and a manifest. This version uses its own offline checker. The dashboard's original three-image release verifier still expects the original manifest format.
 
-## Coverage and limitations
+Available profiles are cornix, corne, corne-5, lily58, sofle, iris, kyria, aurora-corne, aurora-lily58, jorne, helix, lotus58 and sweep. See [wiring references](keyboard_profiles/SOURCES.md). Additional boards assume the specific nice!nano v2 configuration in the catalog. The nRF app starts at 0x1000 with settings at 0x98000–0x9ffff. Verify controller, pins, bootloader, SoftDevice and reserved regions before any physical trial.
 
-- Cornix LP uses its original hardware definition. The 12 additional profile names are corne, corne-5, lily58, sofle, iris, kyria, aurora-corne, aurora-lily58, jorne, helix, lotus58 and sweep. They assume the specific nice!nano v2 wiring in the profile catalog. The receiver hardware target is still LilyGO T-Dongle S3.
-- Verify the exact PCB revision, matrix, diode direction, battery wiring, bootloader, SoftDevice and memory regions before a hardware trial. The current nRF output assumes an app at 0x1000 and settings at 0x98000–0x9ffff. A matching chip or UF2 drive name alone does not establish compatibility. A different bootloader may need a different linker script and packer.
-- The shared Vial grid has 90 positions, including unused keys. Its unlock positions are Q and W. The default layers cover QWERTY, navigation, function keys, media and symbols. Some layers are only available after assigning a selector in Vial. Remapping a common position affects every keyboard that uses it. The physical stagger, existing Cornix layers and per-keyboard layouts are not reproduced automatically.
-- Save a Vial export and recovery images before any migration. The shared layout changes the storage schema and may reset the old layout and settings. The first migration requires compatible firmware on the dongle and the current halves. Stock RMK, ZMK and earlier Cornix firmware cannot automatically join.
-- Future PCB profiles can reuse this receiver if their builders map every switch to the same logical coordinates, respect the same encoder IDs and support the same encrypted split protocol. To add a profile, extend the hardware definitions and test the generated mapping. Preserve existing positions and key derivation. A protocol revision requires a coordinated migration.
-
-## Reproduce the offline checks
+Run the following inside the generated receiver's source directory to check timing, display, USB and Bluetooth with simulated devices.
 
 ```sh
-python3 -B universal/check.py --source /absolute/path/to/cornix-lilygo
-
-# With the example private builds above
-python3 -B universal/check.py --source /absolute/path/to/cornix-lilygo \
-  --owner "$owner" --receiver "$HOME/rmk-usb-rx" \
-  --pairs "$HOME/rmk-usb-cornix" "$HOME/rmk-usb-corne"
+export CARGO_NET_OFFLINE=true
+cargo +stable test --locked
+cargo +stable test --locked --manifest-path tests/usb_writer/Cargo.toml
+cargo +stable run --locked --manifest-path tests/sleep_wake/Cargo.toml
+tests/sleep_wake/target/debug/sleep-wake --two-speed
+node web/check_timer.mjs tests/sleep_wake/target/debug/sleep-wake
+python3 -B -m unittest discover -s tests -p '*_test.py'
+python3 -B scripts/test_cornix_bonds.py
 ```
 
-The checker runs Rust code for slot selection, generated switch mappings and disconnect cleanup. The optional build check verifies the receiver checksum, static peer table, manifests, identity files, key separation and UF2 payloads. It never opens the live keyboard.
+## Verification scope
 
-## Results from this prototype
+The receiver and Cornix LP and Corne half images passed offline builds, key-derivation and image checks. The firmware tests covered all 654 profile switch positions, round trips for all 90 Vial coordinates, pairing restrictions, held-key cleanup, theme taps and three simulated five-minute 15 → 50 → 15 ms cycles on both links. The ESP linker still reports its existing read/write/execute segment warning. Startup and image checks passed.
 
-All 15 Rust tests passed, covering 13 profiles and two slot-selection tests. The checks covered 654 physical switch positions. The separate held-key harness verified duplicate handling and disconnect releases. Owner restoration, corrupt owner records, owner separation and conflicting slot registrations were checked.
-
-One T-Dongle S3 application passed cross-compilation, startup, partition and image-integrity checks. Six nRF52840 images for Cornix LP, Corne and Lily58 matched their assigned records in that same application. The existing ESP linker emitted a warning about a load segment with read, write and execute permissions. These are offline results. No live pairing, USB enumeration, Vial editing, wake timing, battery usage or keyboard switching has been tested on this build.
-
-For a future bench trial, verify both sides separately and together, rejection of an unrelated owner, held-key release on loss, switching after both sides power off, encrypted reconnect after a cold boot, Vial readback and first-key wake. Measure discovery time with all three slots in use.
+The physical replacement flow, long press, first-key wake, power draw, real Vial and settings migration, and reconnect behaviour need a coordinated bench test. No live keyboard, receiver or hosted dashboard was changed.

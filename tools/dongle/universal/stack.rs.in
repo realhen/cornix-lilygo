@@ -1,0 +1,31 @@
+    /// This firmware has one central role and uses only public static identities
+    /// without IRKs. Never unpin the stack or enable SMP, even during replacement.
+    #[cfg(feature = "security")]
+    pub fn clear_disconnected_split_pair(&self) -> bool {
+        let connections = &self.host_state.connections;
+        if !connections.pinned_bonds.get() || !connections.all_disconnected() { return false; }
+        let manager = &connections.security_manager;
+        while let Some(identity) = manager.get_bond_identity(0) {
+            if manager.remove_bond_information(identity).is_err() { return false; }
+        }
+        true
+    }
+
+    /// Install exactly two static peer keys on an idle, still-pinned stack.
+    #[cfg(feature = "security")]
+    pub fn install_disconnected_split_pair(&self, pair: [BondInformation; 2]) -> bool {
+        let connections = &self.host_state.connections;
+        let manager = &connections.security_manager;
+        if !connections.pinned_bonds.get() || !connections.all_disconnected()
+            || manager.bond_count()!=0 || pair[0].identity==pair[1].identity || pair[0].ltk==pair[1].ltk
+            || pair.iter().any(|b| !b.is_bonded || !b.security_level.authenticated()) {
+            return false;
+        }
+        for bond in pair {
+            if manager.add_bond_information(bond).is_err() {
+                self.clear_disconnected_split_pair();
+                return false;
+            }
+        }
+        manager.bond_count()==2
+    }

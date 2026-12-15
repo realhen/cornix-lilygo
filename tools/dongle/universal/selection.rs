@@ -1,72 +1,111 @@
-// The dispatcher owns this state. Only a session's final cleanup releases its side.
-// Claiming a side reserves a radio slot, never permission to deliver events.
-#[derive(Default)]
-pub(crate) struct Selection {
-    active: Option<usize>,
-    next: usize,
-    busy: [bool; 2],
+//! A split keyboard has one persistent identity. Bit zero distinguishes its halves.
+pub type Peer = [u8; 6];
+
+pub fn pair(mut addr: Peer) -> Option<[Peer; 2]> {
+    addr[0] &= !1;
+    if addr[5] & 0xc0 != 0xc0
+        || addr == [0, 0, 0, 0, 0, 192]
+        || addr == [254, 255, 255, 255, 255, 255]
+    {
+        return None;
+    }
+    let mut right = addr;
+    right[0] |= 1;
+    Some([addr, right])
 }
 
-impl Selection {
-    pub(crate) fn scan(&mut self) -> usize {
-        if let Some(slot) = self.active { return slot; }
-        let slot = self.next;
-        self.next = (slot + 1) % 3;
-        slot
-    }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Binding {
+    Empty,
+    Saved(Peer),
+}
 
-    pub(crate) fn available(&self, side: usize) -> bool {
-        self.busy.get(side) == Some(&false)
-    }
-
-    pub(crate) fn claim(&mut self, slot: usize, side: usize) -> bool {
-        if slot >= 3 || !self.available(side) || self.active.is_some_and(|other| other != slot) {
-            return false;
+impl Binding {
+    // A missing record means first boot. A stored Empty never auto-enrolls on reboot.
+    pub fn encode(self) -> [u8; 16] {
+        let mut out = [0; 16];
+        out[..3].copy_from_slice(b"KB2");
+        if let Self::Saved(left) = self {
+            out[3] = 1;
+            out[4..10].copy_from_slice(&left);
         }
-        self.active = Some(slot);
-        self.busy[side] = true;
-        true
+        for i in 0..6 {
+            out[i + 10] = !out[i + 4];
+        }
+        out
     }
 
-    pub(crate) fn release(&mut self, side: usize) {
-        if let Some(busy) = self.busy.get_mut(side) { *busy = false; }
-        if !self.busy.contains(&true) { self.active = None; }
+    pub fn decode(raw: &[u8]) -> Result<Self, ()> {
+        let data: &[u8; 16] = raw.try_into().map_err(|_| ())?;
+        let left: Peer = data[4..10].try_into().map_err(|_| ())?;
+        let result = match data[3] {
+            0 => Self::Empty,
+            1 if pair(left).is_some_and(|p| p[0] == left) => Self::Saved(left),
+            _ => return Err(()),
+        };
+        if result.encode() == *data {
+            Ok(result)
+        } else {
+            Err(())
+        }
+    }
+
+    pub fn accepts(self, peer: Peer, open: bool, excluded: Option<Peer>) -> bool {
+        let Some([left, _]) = pair(peer) else {
+            return false;
+        };
+        match self {
+            Self::Saved(saved) => saved == left,
+            Self::Empty => open && excluded != Some(left),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    const A: Peer = [20, 2, 3, 4, 5, 200];
+    const B: Peer = [40, 2, 3, 4, 5, 200];
 
     #[test]
-    fn independent_halves_and_no_mixing() {
-        for slot in 0..3 {
-            for first in 0..2 {
-                let mut s = Selection::default();
-                assert!(s.claim(slot, first));
-                assert!(!s.claim(slot, first));
-                assert_eq!(s.scan(), slot);
-                assert!(!s.claim((slot+1)%3, 1-first));
-                assert!(s.claim(slot, 1-first));
-                s.release(first);
-                assert_eq!(s.scan(), slot);
-                assert!(s.claim(slot, first));
-                s.release(1-first);
-                s.release(first);
-                assert!(s.claim((slot+1)%3, 1-first));
+    fn remembered_even_without_connections() {
+        for current in [A, B] {
+            let saved = Binding::decode(&Binding::Saved(current).encode()).unwrap();
+            for side in pair(current).unwrap() {
+                assert!(saved.accepts(side, false, None));
+            }
+            for side in pair(if current == A { B } else { A }).unwrap() {
+                assert!(!saved.accepts(side, false, None));
+                assert!(!saved.accepts(side, true, None));
             }
         }
     }
 
     #[test]
-    fn failed_or_disconnected_session_releases_its_slot() {
-        let mut s = Selection::default();
-        assert!(!s.claim(3, 0));
-        assert!(!s.claim(0, 2));
-        for i in 0..12 {
-            assert_eq!(s.scan(), i%3);
-            assert!(s.claim(i%3, 1));
-            s.release(1);
+    fn reset_blocks_old_halves_and_timeout_closes_enrollment() {
+        let empty = Binding::decode(&Binding::Empty.encode()).unwrap();
+        for side in pair(A).unwrap() {
+            assert!(!empty.accepts(side, true, Some(A)));
+            assert!(empty.accepts(side, true, None));
         }
+        for side in pair(B).unwrap() {
+            assert!(empty.accepts(side, true, Some(A)));
+            assert!(!empty.accepts(side, false, None));
+        }
+    }
+
+    #[test]
+    fn corrupt_receipts_and_invalid_addresses_fail_closed() {
+        for binding in [Binding::Empty, Binding::Saved(A)] {
+            for i in 0..16 {
+                let mut raw = binding.encode();
+                raw[i] ^= 1;
+                assert!(Binding::decode(&raw).is_err());
+            }
+        }
+        assert!(Binding::decode(&[]).is_err());
+        assert!(pair([0; 6]).is_none());
+        assert!(pair([255; 6]).is_none());
+        assert!(Binding::decode(&Binding::Saved(pair(A).unwrap()[1]).encode()).is_err());
     }
 }

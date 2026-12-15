@@ -107,7 +107,7 @@ def replace(path,old,new):
     require(text.count(old)==1,'Unexpected source version in '+path.name)
     path.write_text(text.replace(old,new))
 
-def generate(root,desc):
+def generate(root,desc, *, native_storage=False):
     label,sides,mapping,layers=desc
     layout,vial,halves=make_layout(desc)
     signature=json.dumps([label,sides,mapping],sort_keys=True).encode()
@@ -130,6 +130,7 @@ def generate(root,desc):
         replace(directory/'build.rs','0xB9, 0xBC, 0x09, 0xB2, 0x9D, 0x37, 0x4C, 0xEA',
                 ', '.join(hex(i) for i in uid))
     replace(root/'scripts/check_lilygo_vial.py','b9bc09b29d374cea',uid.hex())
+    replace(root/'tests/vial_entry_test.py','b9bc09b29d374cea',uid.hex())
     replace(root/'src/lib.rs','b"CORNIX LP"',f'b"{label}"')
     rmk=root/'.upstream/rmk/rmk/src'
     # Upstream resolves every peripheral's ADC using the *central* chip.
@@ -142,6 +143,7 @@ def generate(root,desc):
     (rmk/'cornix_held.rs').write_text(held)
     # Incompatible maps must not read another keyboard's Vial records.
     marker='hash = fnv_hash(hash, env!("RMK_FEATURES").as_bytes());'
-    replace(rmk/'storage/schema.rs',marker,marker+'\n    hash = fnv_hash(hash, b"'+uid.hex()+'");')
+    if not native_storage:
+        replace(rmk/'storage/schema.rs',marker,marker+'\n    hash = fnv_hash(hash, b"'+uid.hex()+'");')
     return {'name':label,'keys':sum(map(len,mapping)),'matrix':vial['matrix'],'vial_id':uid.hex(),
             'unlock':unlock,'encoders':sum(x[-1]!=255 for x in halves)}

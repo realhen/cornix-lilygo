@@ -17,10 +17,10 @@ sys.path.insert(0,str(HERE.parent/'keyboard_profiles'))
 from build import stage, BASE, BOOT, BOOT_HASH
 from generate import generate, require, replace
 from positions import BOARDS, physical, translate, patch_sender, virtual
-from receiver import receiver, TAGS
+from receiver import receiver, ROOT_TAG
 
 MODELS=('cornix',*BOARDS)
-HALF_TAG=b'RMK-USB-NR-V001!'
+HALF_TAG=b'RMK-USB-NR-V002!'
 MAGIC=b'ESP32-RMK-USB-v1\0'
 
 def digest(b):
@@ -51,34 +51,32 @@ def seed_at(folder, create=False):
             'Damaged or incompatible owner record. Restore the original backup.')
     return data[-64:-32]
 
-def identities(seed):
-    require(len(seed)==32,'Invalid owner key')
-    def field(label,i):
-        return hmac.digest(seed,MAGIC+label+bytes([i]),'sha256')
-    addresses=[]
-    for i in range(7):
-        raw=field(b'addr',i)
+def identities(seed,model=None,unit=1):
+    """Identifiers are generated per owner, model and physical copy without a slot list."""
+    require(len(seed)==32 and (model is None or model in MODELS) and 1<=unit<2**32,'Invalid identity')
+    def field(label):
+        return hmac.digest(seed,b'RMK-v2/'+label,'sha256')
+    root=field(b'receiver-key')
+    def address(raw):
         addr=raw[:5]+bytes([raw[5]|192])
-        require(0xc00000000000<int.from_bytes(addr,'little')<0xffffffffffff,'Invalid static address')
-        addresses.append(addr)
-    records=[b'C3X'+bytes([i%2])+field(b'epoch',i)[:16]+field(b'ltk',i)[:16] for i in range(6)]
+        require(0xc00000000001<int.from_bytes(addr,'little')<0xfffffffffffe,'Invalid static address')
+        return addr
+    rx=address(field(b'receiver-address'))
+    base=address(field(b'pair/'+(model or 'unused').encode()+unit.to_bytes(4,'little')))
+    peers=[bytes([(base[0]&254)|side])+base[1:] for side in (0,1)]
+    require(rx not in peers,'Address collision')
+    records=[b'C3X'+bytes([i])+field(b'epoch/'+addr)[:16]+hmac.digest(root,b'split-ltk-v2'+addr,'sha256')[:16]
+             for i,addr in enumerate(peers)]
     fields={f for r in records for f in (r[4:20],r[20:])}
-    require(len(set(addresses))==7 and len(fields)==12 and not fields & {bytes(16),b'\xff'*16},'Identity collision')
-    return addresses,records
+    require(len(fields)==4 and not fields & {bytes(16),b'\xff'*16},'Key collision')
+    return [rx,*peers],records,root
 
-def reserve(owner,slot,model):
-    require(slot in (1,2,3) and model in MODELS,'Invalid slot or model')
-    path=owner/f'slot-{slot}.txt'
-    if not path.exists():
-        private_file(path,(model+'\n').encode())
-    require(not path.is_symlink() and path.read_text()==model+'\n','Slot already assigned to another model')
-
-def configure(tree,addresses,slot):
+def configure(tree,addresses):
     # Replace the temporary addresses emitted by scripts/prepare.py, never any user set.
     identity=tree.parent/'identity/addresses.private'
     raw=identity.read_bytes()
     require(len(raw)==18,'Unexpected address file')
-    values=[addresses[0],*addresses[2*slot-1:2*slot+1]]
+    values=addresses
     require(len(values)==3,'Bad pair')
     def lit(data):
         return '['+', '.join(f'0x{x:02x}' for x in data)+']'
@@ -96,28 +94,31 @@ def halves(tree,model):
         generate(tree,desc)
     rmk=tree/'.upstream/rmk/rmk/src'
     patch_sender(rmk,tables)
+    # Retain RMK's short advertising bursts and key-triggered retry when disconnected.
+    # The seeking packet identifies a candidate. It can never grant keyboard access.
+    path=rmk/'split/ble/peripheral.rs'
+    replace(path,'let directed = Adv::Directed(Address::random(addr));',
+            '''let directed = Adv::SplitPeripheral { id: 0x80 | ((addr[0] & 0x3f) << 1) | id as u8 };''')
     replace(rmk/'split/ble/security.rs','CNX-LTK-NRF-V01!',HALF_TAG.decode())
     return {'model':model,'keys':sum(map(len,desc[2])),'physical_to_virtual':tables}
 
-def personalize_rx(api,folder,records):
+def personalize_rx(api,folder,root):
     path=folder/'receiver'/api.RX
     blob=path.read_bytes()
     api.check_hash(path,blob)
     regions,_,_=api.esp_layout(blob)
     app=bytearray(blob)
-    require(len(records)==6 and len({r[20:] for r in records})==6,'Need six distinct keys')
-    for i,(tag,record) in enumerate(zip(TAGS,records,strict=True)):
-        require(len(record)==36 and record[:4]==b'C3X'+bytes([i%2]),'Invalid receiver record')
-        j=api.slot(blob,tag,regions)
-        app[j:j+36]=record
+    require(len(root)==32 and root not in (bytes(32),b'\xff'*32),'Invalid receiver key')
+    j=api.slot(blob,ROOT_TAG,regions)
+    app[j:j+36]=b'KBD2'+root
     _,pos,checksum=api.esp_layout(app,verify=False)
     app[pos]=checksum
     app[-32:]=digest(app[:-32])
     api.esp_layout(app)
-    require(all(app.count(record)==1 for record in records),'Receiver readback failed')
+    require(app.count(ROOT_TAG+b'KBD2'+root)==1,'Receiver readback failed')
     return bytes(app)
 
-def personalize_pair(api,folder,records,slot):
+def personalize_pair(api,folder,records):
     images={}
     for side,name in enumerate(api.SIDES):
         stem=folder/'halves'/('cornix-'+name)
@@ -126,7 +127,7 @@ def personalize_pair(api,folder,records,slot):
         api.check_hash(uf,uf.read_bytes())
         require(api.pack(blob)==uf.read_bytes(),'Template binary mismatch')
         j=api.slot(blob,HALF_TAG,[(0,len(blob))])
-        index=(slot-1)*2+side
+        index=side
         record=records[index]
         require(len(record)==36 and record[:4]==b'C3X'+bytes([side]),'Invalid half record')
         image=blob[:j]+record+blob[j+36:]
@@ -145,17 +146,16 @@ def main(a):
         return
     require(a.out is not None,'Provide a fresh --out directory')
     pair=a.operation=='halves'
-    require((pair and a.slot and a.model) or (not pair and not a.slot and not a.model),
-            'Supply --slot and --model only for halves')
+    require((pair and a.model) or (not pair and not a.model and a.unit==1),'Only halves use --model or --unit')
     seed=seed_at(a.owner)
-    addresses,records=identities(seed)
+    addresses,records,root=identities(seed,a.model,a.unit)
     out=a.out.expanduser().resolve()
     require(a.owner not in out.parents,'Keep builds separate from owner backups')
     source=a.source.expanduser().resolve()
     tree=stage(source,out,a.archive)
-    configure(tree,addresses,a.slot or 1)
-    meta=halves(tree,a.model) if pair else receiver(tree,addresses[1:])
-    meta.update(base=BASE,slot=a.slot,protocol=1,role=a.operation)
+    configure(tree,addresses)
+    meta=halves(tree,a.model) if pair else receiver(tree)
+    meta.update(base=BASE,unit=a.unit,protocol=2,role=a.operation)
     if not pair:
         boot=source/BOOT
         require(boot.is_file() and digest(boot.read_bytes()).hex()==BOOT_HASH,'Need the verified T-Dongle bootloader')
@@ -167,10 +167,10 @@ def main(a):
     import personalize_cornix as api
     folder=tree/'dist/secure-templates'
     if pair:
-        images=personalize_pair(api,folder,records,a.slot)
-        reserve(a.owner,a.slot,a.model)
+        images=personalize_pair(api,folder,records)
+        require(all(root not in data for data in images.values()),'Receiver key in half')
     else:
-        images={'receiver.app.bin':personalize_rx(api,folder,records)}
+        images={'receiver.app.bin':personalize_rx(api,folder,root)}
     release=out/'private-release'
     release.mkdir(mode=0o700)
     for name,data in images.items():
@@ -185,7 +185,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation',choices=('init','receiver','halves'))
     parser.add_argument('--owner',type=Path,required=True)
-    parser.add_argument('--slot',type=int,choices=(1,2,3))
+    parser.add_argument('--unit',type=int,default=1)
     parser.add_argument('--model',choices=MODELS)
     parser.add_argument('--source',type=Path,default=Path.cwd())
     parser.add_argument('--archive',type=Path)
@@ -194,4 +194,3 @@ if __name__=='__main__':
         main(parser.parse_args())
     except (ValueError,OSError,KeyError,subprocess.CalledProcessError) as exc:
         parser.exit(1,'Build stopped. '+str(exc)+'\n')
-

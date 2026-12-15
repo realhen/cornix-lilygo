@@ -1,10 +1,10 @@
-"""Apply a version-checked receiver patch to a fresh, privately staged RMK tree."""
+"""Apply the single-keyboard extension to an isolated copy of the reviewed main revision."""
 from pathlib import Path
 from generate import generate, replace, require
-from positions import virtual
+from positions import virtual, physical, translate
 
-TAGS = [f'RMK-USB-{i:02}-V001!'.encode() for i in range(6)]
-assert all(len(tag)==16 for tag in TAGS)
+HERE=Path(__file__).parent
+ROOT_TAG=b'RMK-USB-RX-V002!'
 
 def splice(path, first, after, code):
     text=path.read_text()
@@ -13,84 +13,122 @@ def splice(path, first, after, code):
     end=text.index(after,start+len(first))
     path.write_text(text[:start]+code+text[end:])
 
-def receiver(tree, peers):
-    require(len(peers)==6 and len(set(peers))==6,'Expected three pairs')
-    meta=generate(tree,virtual())
-    board=tree/'firmware/receiver/keyboard.toml'
-    replace(board,'num_ble_profiles = 3','num_ble_profiles = 6')
-    # Keep the established USB identity for the dashboard. No open-pairing prompt.
+def storage_mapping(cornix):
+    # Old Cornix cells keep their original on-flash coordinates. New cells
+    # use rows beyond the legacy matrix, safely ignored by a legacy reader.
+    cells=translate(physical('cornix',cornix))
+    mapping=[]
+    for side,half in enumerate(cells):
+        for r,row in enumerate(half):
+            for c,index in enumerate(row):
+                if index!=255:
+                    mapping.append((r+side*4,c,index//9+side*5,index%9))
+    require(len(mapping)==50 and len(set(v[2:] for v in mapping))==50,'Cornix storage map')
+    return '''
+const LEGACY_CELLS: [(u8,u8,u8,u8);50] = '''+str(mapping)+''';
+pub(crate) fn stored(row:u8,col:u8) -> (u8,u8) {
+    LEGACY_CELLS.iter().find(|v| (v.2,v.3)==(row,col))
+        .map(|v|(v.0,v.1)).unwrap_or((row|128,col))
+}
+pub(crate) fn logical(row:u8,col:u8) -> Option<(u8,u8)> {
+    if row>=128 {
+        let coords = (row & 127,col);
+        return (coords.0<10 && col<9 && stored(coords.0,col)==(row,col)).then_some(coords);
+    }
+    LEGACY_CELLS.iter().find(|v| (v.0,v.1)==(row,col)).map(|v|(v.2,v.3))
+}
+'''
+
+def adapt_matrix_test(tree):
+    # Keep cancellation, invalid-side and per-position release checks on the expanded grid.
+    path=tree/'tests/usb_writer/held_test.rs'
+    text=path.read_text()
+    for before,after in [('Key::key(4, 2,','Key::key(5, 2,'), ('Key::key(7, 6,','Key::key(9, 8,'),
+                         ('Key::key(7, 7,','Key::key(9, 9,'),('row in 0..4','row in 0..5'),
+                         ('col in 0..7','col in 0..9'),('side as u8 * 4','side as u8 * 5'),
+                         ('presses.len(), 56','presses.len(), 90')]:
+        require(before in text, 'Unknown held-key harness')
+        text=text.replace(before,after)
+    path.write_text(text)
+
+def receiver(tree):
+    adapt_matrix_test(tree)
+    # Bundle this branch's extra simulated 15/50 ms wake test with the pinned baseline.
+    test=HERE.parents[2]/'tests/sleep_wake/simulation.rs'
+    if test.is_file() and '--two-speed' in test.read_text():
+        (tree/'tests/sleep_wake/simulation.rs').write_bytes(test.read_bytes())
+    mapping=storage_mapping((tree/'firmware/peripherals/keyboard.toml').read_text())
+    meta=generate(tree,virtual(),native_storage=True)
     meta['unlock']=[[1,1],[1,2]]
+    replace(tree/'firmware/receiver/keyboard.toml','unlock_keys = [[0, 0], [0, 1]]','unlock_keys = [[1, 1], [1, 2]]')
+    core=tree/'src/lib.rs'
+    replace(core,'b"RMK USB"','b"CORNIX LP"')
+    replace(core,'if now_ms.saturating_sub(start) >= 3000','if now_ms.saturating_sub(start) >= 5000')
+    replace(core,'    pub fn pairing_prompt(','''    pub fn remaining(&self, now: u64) -> u8 {
+        let elapsed = now.saturating_sub(self.down_at_ms.unwrap_or(now));
+        5u64.saturating_sub(elapsed / 1000) as u8
+    }
+
+    pub fn pairing_prompt(''')
+    core.write_text(core.read_text().replace('10299','12299').replace('10300','12300').replace('19300','21300'))
     screen=tree/'firmware/receiver/src/screen.rs'
-    splice(screen,'        if self.pair_button.observe(', '        self.refresh().await;', '')
-    splice(screen,'        if self.status.pairing_seconds == 0 && self.pair_button.holding()', '        if self.previous.', '')
-    for piece in ('PairButton, ', 'use embassy_time::Instant;\n', '    pair_button: PairButton,\n',
-                  '            pair_button: PairButton::default(),\n'):
-        replace(screen,piece,'')
-    replace(screen,'let mut lines = self.status.render_session(', 'let lines = self.status.render_session(')
-    replace(board,'unlock_keys = [[0, 0], [0, 1]]','unlock_keys = [[1, 1], [1, 2]]')
+    replace(screen,'rmk::cornix_commissioning::open()', 'rmk::split::ble::central::forget_keyboard()')
+    replace(screen,'lines[3] = *b"HOLD TO PAIR             ";','''lines[3] = *b"CLEAR PAIRING IN 5S      ";
+            lines[3][17] = b'0' + self.pair_button.remaining(Instant::now().as_millis());''')
+    replace(screen,'        let timer = Countdown::for_footer(', """        if self.status.pairing_seconds == 0
+            && !self.pair_button.pairing_prompt(Instant::now().as_millis())
+            && status::ENROLLED.load(core::sync::atomic::Ordering::Relaxed) == 0
+        {
+            lines[3] = *b"HOLD 5S TO PAIR          ";
+        }
+        let timer = Countdown::for_footer(""")
     rmk=tree/'.upstream/rmk/rmk/src'
+    schema=rmk/'storage/schema.rs'
+    schema.write_text(schema.read_text()+mapping)
+    replace(schema,'} => (StorageKey::Keymap { layer, row, col }, StorageValue::KeyAction(action)),',
+            '''} => {
+                let (row,col) = stored(row,col);
+                (StorageKey::Keymap { layer, row, col }, StorageValue::KeyAction(action))
+            },''')
+    replace(rmk/'keymap/storage.rs','let row = row as usize;',
+            '''let Some((row,col)) = crate::storage::schema::logical(row,col) else { return };
+                let row = row as usize;''')
     ble=rmk/'split/ble'
-    (ble/'selection.rs').write_text(Path(__file__).with_name('selection.rs').read_text())
+    (ble/'selection.rs').write_text((HERE/'selection.rs').read_text())
     module=ble/'mod.rs'
     module.write_text(module.read_text()+'\n#[cfg(feature = "split_usb_receiver")]\nmod selection;\n')
     sec=ble/'security.rs'
-    entries=''.join('    Slot { marker: *b"'+t.decode()+'", record: [0; 36] },\n' for t in TAGS)
     splice(sec,'static RECEIVER_SLOTS:', '#[cfg(not(feature = "split_usb_receiver"))]',
-           'static RECEIVER_SLOTS: [Slot; 6] = [\n'+entries+'];\n\npub(super) const PEERS: [[u8;6];6] = '
-           +str([list(a) for a in peers])+';\n\n')
-    splice(sec,'    let (Some(left), Some(right))', 'pub(super) fn install_half', '''    if !stack.with_bond_information(|b| b.is_empty()) { return 0; }
-    for (i, slot) in RECEIVER_SLOTS.iter().enumerate() {
-        let Some(record) = slot.read(i%2) else { return 0 };
-        for j in 0..i {
-            let Some(prev) = RECEIVER_SLOTS[j].read(j%2) else { return 0 };
-            if prev.key == record.key || prev.epoch == record.epoch || PEERS[i] == PEERS[j] { return 0; }
-        }
-        if stack.add_bond_information(bond(PEERS[i], record.key)).is_err() { return 0; }
-    }
-    stack.lock_provisioned_bonds();
-    if stack.with_bond_information(|b| b.len() == PEERS.len()) { 3 } else { 0 }
-}
-
-''')
-    # The owner already consented offline. The radio can never provision a bond.
-    splice(sec,'// Keep versioned, independent','    // request_security()', '''#[cfg(feature = "split_usb_receiver")]
-pub(super) async fn secure_central<C: Controller, P: PacketPool>(
-    stack: &Stack<'_, C, P>, id: usize, conn: &Connection<'_, P>,
-) -> Result<(), u8> {
-    use bt_hci::cmd::le::LeEnableEncryption;
-    let peer = conn.peer_address();
-    let index = PEERS.iter().position(|a| Address::random(*a)==peer).ok_or(1u8)?;
-    if index%2 != id || conn.peer_identity()!=peer.into() || !conn.is_bonded_peer() {
-        return Err(1);
-    }
-    let record = RECEIVER_SLOTS[index].read(id).ok_or(1u8)?;
-''')
-    splice(sec,'    if !already_enrolled {','    if authorized(conn) { Ok(()) }','')
+           'static ROOT_SLOT: Slot = Slot { marker: *b"'+ROOT_TAG.decode()+'", record: [0;36] };\n\n')
+    splice(sec,'#[cfg(feature = "split_usb_receiver")]\npub(super) fn install_receiver','pub(super) fn install_half','')
+    sec.write_text(sec.read_text().split('// Keep versioned, independent')[0]+(HERE/'keys.rs.in').read_text())
     central=ble/'central.rs'
-    replace(central,'    use crate::cornix_commissioning::{HALVES, close, seconds_left};\n    let mut linked = [false; 2];',
-            '''    use super::security::PEERS;
-    let mut selection = super::selection::Selection::default();''')
-    splice(central,'    for id in 0..2 {\n        if super::security::enrolled','        if targets.is_empty()', '''    loop {
-        while let Ok(id) = ended.try_receive() {
-            selection.release(id);
-            bench::ENROLLED.fetch_and(!(1 << id), BENCH_ORDER);
-        }
-        // No open pairing window. Two addresses per scan keep the controller
-        // filter size identical to that of the original two-half receiver.
-        crate::cornix_commissioning::close();
-        let slot = selection.scan();
-        let pair = &PEERS[2*slot..2*slot+2];
-        let targets: heapless::Vec<Address, 2> = pair.iter().enumerate()
-            .filter(|(id, _)| selection.available(*id) && bench::available(*id))
-            .map(|(_, addr)| Address::random(*addr)).collect();
-''')
-    replace(central,'let Some(id) = HALVES','let Some(id) = pair')
-    splice(central,'                if linked[id] || !bench::available(id) ||','                    conn.disconnect();',
-           '                if !bench::available(id) || !selection.claim(slot, id) {\n')
-    replace(central,'                linked[id] = true;\n','')
-    replace(central,'                    let enrolled = bench::ENROLLED.load(BENCH_ORDER) & (1 << id) != 0;\n','')
-    replace(central,'secure_central(stack, id, &conn, enrolled)','secure_central(stack, id, &conn)')
-    replace(central,'// Use a short attempt so the button can unlock a missing side even\n        // when the other enrolled side is powered off.',
-            '// Rotate to the next private pair after an unsuccessful scan.')
-    return meta
+    splice(central,'    use crate::cornix_commissioning::{HALVES, close, seconds_left};','async fn wait_until_wakeup',
+           (HERE/'dispatcher.rs.in').read_text()+'\n')
+    splice(central,'                    bench::change(id, |link| link.enter(Stage::Securing));',
+           '                    bench::change(id, |link| link.enter(Stage::Discovery));','')
+    replace(central,'match select(manager, setup_limit).await {','match select(manager, select(setup_limit,STOP[id].wait())).await {')
+    replace(central,'Either::Second(()) => (Ok(()), 4),','Either::Second(_) => (Ok(()), 4),')
+    # Restrict scan notifications to this receiver's hint. Only encrypted proof authorizes input.
+    replace(central,'            PERIPHERAL_FOUND.signal((id, addr));',
+            '''            if id != super::security::advert_id(id & 1) { continue; }
+            PERIPHERAL_FOUND.signal((id, addr));''')
+    lib=tree/'firmware/receiver/vendor/trouble/host/src/lib.rs'
+    manager=lib.with_name('connection_manager.rs')
+    guard='    pub(crate) fn is_connected(&self, index: u8) -> bool {'
+    replace(manager,guard,"""    pub(crate) fn all_disconnected(&self) -> bool {
+        self.connections.borrow().iter().all(|c| c.state == ConnectionState::Disconnected)
+    }
 
+"""+guard)
+    tests=tree/'reference/cornix_transport.rs'
+    tests.write_text(tests.read_text().rstrip().removesuffix('}')+(HERE/'pair_test.rs.in').read_text()+'}\n')
+    marker='    /// Add bond information for a peer device.'
+    replace(lib,marker,(HERE/'stack.rs.in').read_text()+'\n'+marker)
+    # Existing, locked transitive dependencies, no new packages or RMK feature flags.
+    replace(rmk.parent/'Cargo.toml','[dependencies]\n',
+            '[dependencies]\nhmac = {version="0.13", default-features=false}\nsha2 = {version="0.11", default-features=false}\n')
+    lock=tree/'firmware/receiver/Cargo.lock'
+    key='name = "rmk"\nversion = "0.9.0"\ndependencies = [\n'
+    replace(lock,key,key+' "hmac",\n "sha2",\n')
+    return meta
