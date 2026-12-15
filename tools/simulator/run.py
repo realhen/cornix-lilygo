@@ -11,7 +11,7 @@ import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CASES = {"fallback": 65, "trial": 65, "display": 180, "typing": 120, "quick": 720, "sleep": 720, "hold": 720, "wrong-key": 120}
+CASES = {"update": 65, "fallback": 65, "trial": 65, "display": 180, "typing": 120, "quick": 720, "sleep": 720, "hold": 720, "wrong-key": 120}
 RELEASE = "0000000000000000"
 SHIFT = "0200000000000000"
 A = "0000040000000000"
@@ -196,7 +196,7 @@ def main():
             stderr=subprocess.STDOUT,
             check=True,
         )
-    if case in ("trial", "fallback"):
+    if case in ("trial", "fallback", "update"):
         require((out / "confirmed").exists(), "Trial was not confirmed")
     result = check(out, case, log.read_text(errors="replace"), skips)
     (out / "result.txt").write_text(result + "\n")

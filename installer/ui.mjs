@@ -2,6 +2,7 @@ import {SIZE,check,equal,verifyRelease,inspect,verifyBoard,updatePlan,rollbackPl
 import {seal,openBackup} from './backup.mjs';
 import {flashHalf} from './drive.mjs';
 import {trackRead} from './progress.mjs';
+import {checkQuick} from './quick.mjs';
 import {connect} from './serial.mjs';
 import manifest from './release.json';
 import app from './app.img';
@@ -10,27 +11,33 @@ import left from './left.img';
 import right from './right.img';
 
 const $=id=>document.getElementById(id);
+let quickSession=null,quickWrite=false;
 let release,port,mac,flash,state,restoreFile,verified=false,busy=false,writing=false;
 function status(text,error=false) {
   $('state').textContent=text;
   $('state').classList.toggle('error',error);
 }
 function render() {
-  $('connect').hidden=!!port;
-  $('close').hidden=!port;
+  $('paths').hidden=!!port;
+  $('connected').hidden=!port;
+  $('quickPanel').hidden=!quickSession;
+  $('quickActions').hidden=!quickSession?.install;
+  $('useFull').hidden=!quickSession || !!quickSession.staged;
   $('device').hidden=!flash;
   $('normal').hidden=!state;
   $('install').hidden=!!state?.current;
   $('halves').hidden=!state?.current;
   for(const el of document.querySelectorAll('button,input')) el.disabled=busy;
-  $('connect').disabled=busy||!release||!navigator.serial;
+  $('quickInstall').disabled=busy||!quickSession?.install;
+  $('quick').disabled=$('connect').disabled=busy||!release||!navigator.serial;
   $('install').disabled=busy||!verified||state?.current;
   $('restore').disabled=busy||!restoreFile;
   $('progress').hidden=!busy && $('metrics').hidden;
 }
 async function disconnect() {
   const old=port;
-  port=mac=state=flash=restoreFile=null;
+  port=mac=state=flash=restoreFile=quickSession=null;
+  quickWrite=false;
   verified=false;
   $('pass').value=$('file').value=$('next').textContent='';
   $('leftResult').textContent=$('rightResult').textContent='';
@@ -45,10 +52,12 @@ async function task(fn) {
   render();
   try {await fn();}
   catch(error) {
-    const recovery=writing;
+    const recovery=writing,quickRecovery=quickWrite;
     const readFailed=error instanceof ReadError;
     if(recovery || readFailed || !flash) await disconnect();
-    if(recovery) {
+    if(quickRecovery) {
+      status('Quick update interrupted. Reconnect normally without BOOT and check the version. If USB does not return, replug once more for rollback. Use Full backup for recovery.',true);
+    } else if(recovery) {
       status((readFailed?error.message+' ':'')+'Write interrupted or verification failed. Re-enter BOOT mode and recover using your saved backup.',true);
     } else if(readFailed) {
       status(error.message+' No flash writes started. Replug the LilyGO with BOOT held, release it and reconnect.',true);
@@ -90,10 +99,14 @@ async function readReceiver(label,at=0,length=SIZE) {
     tracker.finish(ok);
   }
 }
-$('connect').onclick=()=>task(async()=>{
+async function openPort(){
   status('Checking chip and flash…');
   port=await connect();
   mac=await port.mac();
+}
+async function fullBackup(){
+  quickSession=null;
+  render();
   const first=await readReceiver('Reading receiver · pass 1 of 2');
   await verifyBoard(first);
   const second=await readReceiver('Comparing backup · pass 2 of 2');
@@ -104,6 +117,43 @@ $('connect').onclick=()=>task(async()=>{
     status('Two full flash reads match. No changes made.');
   } catch(error) {status(error.message,true);}
   describe();
+}
+$('connect').onclick=()=>task(async()=>{await openPort();await fullBackup();});
+$('useFull').onclick=()=>task(fullBackup);
+const trialNote='Reconnect without BOOT and stay connected for 10 seconds. Check the dashboard version after a second normal restart.';
+$('quick').onclick=()=>task(async()=>{
+  await openPort();
+  render();
+  $('quickMac').textContent=mac;
+  try {
+    quickSession=await checkQuick(port,mac,release,readReceiver);
+  } catch(error) {
+    if(error instanceof ReadError)throw error;
+    quickSession={};
+    $('quickTitle').textContent='Quick update unavailable';
+    $('quickNote').textContent=error.message;
+    status('No changes made.');
+    return;
+  }
+  $('quickTitle').textContent=quickSession.current?'Up to date · v'+release.version:'Quick update · v'+release.version;
+  $('quickNote').textContent=quickSession.current?'No update needed. Disconnect and replug normally.':
+    'Installs to the inactive slot. Keep your existing recovery backup. No new backup will be created.';
+  $('quickInstall').textContent='Install v'+release.version;
+  status('Confirmed receiver firmware and settings. No changes made.');
+});
+$('quickInstall').onclick=()=>task(async()=>{
+  if(!quickSession?.install)return;
+  if(!confirm('Install v'+release.version+' on '+mac+' without a new backup? Keep USB connected.'))return;
+  await quickSession.install(label=>{
+    quickWrite=writing=true;
+    $('progress').removeAttribute('value');
+    status(label);
+  });
+  quickWrite=writing=false;
+  quickSession={staged:true};
+  $('quickTitle').textContent='Trial pending · v'+release.version;
+  $('quickNote').textContent=trialNote;
+  status('Trial written and verified.');
 });
 $('close').onclick=()=>task(async()=>{
   await disconnect();
@@ -171,7 +221,7 @@ async function install(restore) {
     flash=result;
     $('pass').value=$('next').textContent='';
     describe();
-    status('Trial written and verified. Reconnect without BOOT and stay connected for 10 seconds. Check the dashboard version after a second normal restart.');
+    status('Trial written and verified. '+trialNote);
   }
 }
 $('install').onclick=()=>task(()=>install(false));

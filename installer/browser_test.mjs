@@ -25,13 +25,16 @@ try {
   page.setDefaultTimeout(20000);
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
-  page.on('dialog',d=>d.accept());
+  let cancel=false;
+  page.on('dialog',d=>cancel?d.dismiss():d.accept());
   for(const width of [390,1180]) {
     await page.setViewportSize({width,height:920});
     await page.goto(base+'/');
     await page.getByRole('link',{name:'Firmware'}).click();
     await page.waitForFunction(()=>document.querySelector('#state').textContent==='Ready to connect.');
     assert(await page.locator('#connect').isEnabled());
+    assert(await page.getByRole('button',{name:'Quick update'}).isEnabled());
+    assert(await page.getByRole('button',{name:'Full backup & update'}).isEnabled());
     assert.equal(await page.textContent('#latest'),'v'+manifest.version);
     assert.equal(await page.textContent('#halfVersion'),'v'+manifest.halfVersion);
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -58,22 +61,34 @@ try {
     for(const at of [0x9000,0xe80000,0xf00000])bytes.set(crypto.getRandomValues(new Uint8Array(4096)),at);
   }
   const migration=legacy||!!previous && !Buffer.from(bytes.slice(TABLE,TABLE+3072)).equals(image('table'));
-  const stub=`import {sha} from './core.mjs';
+  const stub=`import {sha,selection,META,TABLE,SLOTS} from './core.mjs';
+    import table from './table.img';
     import app from './app.img';
     import manifest from './release.json';
     export async function connect(){
       const data=Uint8Array.from(atob(window.fixture),x=>x.charCodeAt(0));
       window.hashRegion=(start,length)=>sha(data.subarray(start,start+length));
-      if(!window.legacy && !window.previous){
+      if(window.quickCase){
+        data.set(table,TABLE);
+        data.set(selection(1,window.quickCase==='pending'?1:2),META);
+        const prior=app.slice();
+        if(window.quickCase!=='current'){
+          prior[48]^=1;prior[prior.length-33]^=1;
+          prior.set(new Uint8Array(await crypto.subtle.digest('SHA-256',prior.slice(0,-32))),prior.length-32);
+          manifest.known.push(await sha(prior));
+        }
+        data.set(prior,SLOTS[0]);
+      } else if(!window.legacy && !window.previous){
       const modified=data.subarray(65536,65536+app.length);
       modified[200]^=4;modified[modified.length-33]^=4;
       modified.set(new Uint8Array(await crypto.subtle.digest('SHA-256',modified.slice(0,-32))),modified.length-32);
       manifest.known.push(await sha(modified));
       }
-      window.writes=[];
+      window.writes=[];window.reads=[];
       let reads=0;
       return {mac:async()=>'02:00:00:00:00:01',close:async()=>{window.portClosed=true;},
         read:async(i,n,packet)=>{
+          window.reads.push([i,n]);
           if(++reads===window.failRead){
             packet(n/4);
             await new Promise(resolve=>window.stopStream=resolve);
@@ -82,7 +97,10 @@ try {
           packet?.(n);
           return data.slice(i,i+n);
         },
-        write:async(i,a)=>{window.writes.push(i);data.set(a,i)}};
+        write:async(i,a)=>{
+          window.writes.push(i);data.set(a,i);
+          if(window.quickCase==='corrupt')data[i]^=1;
+        }};
     }`;
   const result=await build({entryPoints:['installer/ui.mjs'],bundle:true,write:false,
     plugins:[{name:'fake',setup(b){
@@ -105,6 +123,46 @@ try {
   const hashRegion=(start,length)=>page.evaluate(([s,n])=>window.hashRegion(s,n),[start,length]);
   await page.evaluate(b=>window.fixture=b,Buffer.from(bytes).toString('base64'));
   if(!legacy){
+    const quick=async kind=>{
+      await page.evaluate(value=>window.quickCase=value,kind);
+      await page.click('#quick');
+      await page.waitForSelector('#quickPanel');
+      assert(await page.isHidden('#device')&&await page.isHidden('#halves'));
+      assert(await page.evaluate(()=>window.writes.length===0&&window.reads.every(([,n])=>n<0x1000000)));
+    };
+    await quick('current');
+    assert.match(await page.textContent('#quickTitle'),/Up to date/);
+    assert(await page.isHidden('#quickInstall'));
+    await page.click('#close');
+    await quick('pending');
+    assert.match(await page.textContent('#quickNote'),/Trial pending/);
+    assert(await page.isHidden('#quickInstall'));
+    await page.click('#close');
+    await quick('corrupt');
+    await page.click('#quickInstall');
+    await page.waitForSelector('#quick');
+    assert.match(await page.textContent('#state'),/Quick update interrupted/);
+    assert.deepEqual(await page.evaluate(()=>window.writes),[SLOTS[1]]);
+    await quick('update');
+    await page.setViewportSize({width:390,height:920});
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.match(await page.textContent('#quickNote'),/No new backup/);
+    if(process.env.QUICK_CAPTURE)await page.screenshot({path:process.env.QUICK_CAPTURE,fullPage:true});
+    cancel=true;
+    await page.click('#quickInstall');
+    await page.waitForFunction(()=>!document.querySelector('#quickInstall').disabled);
+    assert.deepEqual(await page.evaluate(()=>window.writes),[]);
+    cancel=false;
+    await page.click('#quickInstall');
+    await page.waitForFunction(()=>document.querySelector('#state').textContent==='Trial written and verified.');
+    assert.deepEqual(await page.evaluate(()=>window.writes),[SLOTS[1],META+4096]);
+    assert.equal(await hashRegion(SLOTS[1],manifest.app.size),manifest.app.sha256);
+    assert(await page.evaluate(()=>window.reads.every(([,n])=>n<0x1000000)));
+    assert(await page.isHidden('#quickInstall')&&await page.isHidden('#useFull'));
+    await page.click('#close');
+    await page.evaluate(()=>window.quickCase=null);
+    await page.setViewportSize({width:1180,height:920});
+    console.log('PASS quick mode, current release, pending trial, failed readback, cancel and verified activation');
     for(const pass of [1,2]){
       await page.evaluate(n=>{window.failRead=n;window.stopStream=null;window.portClosed=false;},pass);
       await page.click('#connect');
@@ -133,8 +191,15 @@ try {
     await page.evaluate(()=>window.failRead=0);
     console.log('PASS live read metrics, stall warning, failed passes 1 and 2, safe disconnect and retry');
   }
-  await page.click('#connect');
+  await page.click('#quick');
+  await page.waitForSelector('#useFull');
+  assert.match(await page.textContent('#quickTitle'),/unavailable/);
+  assert(await page.isHidden('#quickInstall'));
+  assert(await page.evaluate(()=>!window.writes.length&&window.reads.every(([,n])=>n<0x1000000)));
+  await page.click('#useFull');
   await page.waitForSelector('#backup');
+  assert(await page.evaluate(()=>window.reads.filter(([,n])=>n===0x1000000).length===2));
+  assert(await page.isHidden('#quickPanel'));
   assert(await page.isHidden('#metrics'));
   if(legacy)assert.equal(await page.textContent('#mode'),'One-time migration');
   if(legacy && process.env.MIGRATION_CAPTURE)await page.screenshot({path:process.env.MIGRATION_CAPTURE,fullPage:true});

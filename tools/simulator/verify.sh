@@ -18,9 +18,11 @@ python3 install.py "$lab"
     python3 -m unittest discover -s tests -p '*_test.py'
 )
 if [[ -f "$lab/standard/.upstream/rmk/rmk/src/web_identity.rs" ]]; then
+    (cd "$lab/standard" && node installer/quick_test.mjs)
     python3 rollback.py "$lab"
     python3 run.py "$lab" trial
     python3 run.py "$lab" fallback
+    python3 run.py "$lab" update
 fi
 for scenario in typing display wrong-key hold sleep quick; do
     python3 run.py "$lab" "$scenario"

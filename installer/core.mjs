@@ -1,6 +1,6 @@
 // This module has no device, DOM or network access. Byte offsets are absolute.
 export const SIZE = 0x1000000, APP = 0x10000, TABLE = 0x8000, ID = 0xe7f000;
-const SECTOR = 4096, HISTORY = 0xe80000, STORE = 0xf00000;
+export const SECTOR = 4096, HISTORY = 0xe80000, STORE = 0xf00000;
 const BOOT_SHA = '2a71d69b471e20c2bac7fb469f3c6a807b3ebee780e348e5889db0da849ca363';
 const OLD_TABLE = '4343e27db1e5c77da9acdae36fb9422abf8611e1f7fec0b23bf228d2601c1ed8';
 const OLD_APP = '816d2a3add28d3ff42276e7620a277487e60d82d16ed92ec29d6cace4dd86a4f';
@@ -10,7 +10,7 @@ const erased = a => a.every(x=>x===255);
 const digest = async a => new Uint8Array(await crypto.subtle.digest('SHA-256',a));
 export const sha = async a => Array.from(await digest(a),v=>v.toString(16).padStart(2,'0')).join('');
 const view = b => new DataView(b.buffer,b.byteOffset,b.length);
-const align = n => Math.ceil(n/SECTOR)*SECTOR;
+export const align = n => Math.ceil(n/SECTOR)*SECTOR;
 export function check(ok, message) {
   if (!ok) throw new Error(message);
 }
@@ -46,7 +46,7 @@ export function identity(addresses, records) {
   return bytes;
 }
 
-function validateIdentity(b) {
+export function validateIdentity(b) {
   const error = 'Invalid receiver identity. Use the saved recovery file.';
   check(b.length===SECTOR && equal(b.slice(0,8),ascii('CNX-ID01')) &&
     crc(b.subarray(0,98))===view(b).getUint32(98,true) && erased(b.subarray(102)),error);
@@ -69,18 +69,22 @@ function validateIdentity(b) {
 }
 
 // Validate the ESP image trailer before reading its embedded provisioning slots.
-export async function espSize(app) {
+export async function espSize(app,ensure=null) {
   const error='Unrecognized or damaged ESP32-S3 application.';
   check(app[0]===233 && app[1]>0 && app[1]<=16 && view(app).getUint16(12,true)===9 &&
     app[23]===1 && equal(app.slice(80,96),ascii('esp32-rmk-dongle')),error);
   let at=24, xor=239;
   for (let i=0;i<app[1];i++) {
     check(at+8<=app.length,error);
+    if(ensure)await ensure(at+8);
     const end=at+8+view(app).getUint32(at+4,true);
     check(end<=app.length && end<=0x300000,error);
+    if(ensure)await ensure(end);
     for(at+=8;at<end;at++) xor^=app[at];
   }
   at|=15;
+  check(at+33<=app.length,error);
+  if(ensure)await ensure(at+33);
   check(app[at]===xor && equal(await digest(app.subarray(0,at+1)),app.subarray(at+1,at+33)),error);
   return at+33;
 }
@@ -121,7 +125,12 @@ export async function verifyRelease(files, manifest) {
 }
 
 export async function verifyBoard(flash) {
-  check(flash.length===SIZE && await sha(flash.subarray(0,15104))===BOOT_SHA,
+  check(flash.length===SIZE,'Incomplete flash image.');
+  await verifyBootloader(flash);
+}
+
+export async function verifyBootloader(prefix) {
+  check(await sha(prefix.subarray(0,15104))===BOOT_SHA,
     'Expected the standard LilyGO receiver bootloader. No conversion of stock boards.');
 }
 
@@ -140,10 +149,11 @@ export function selection(seq,state=0) {
   return row;
 }
 
-function selected(flash) {
+export function selected(records) {
+  check(records.length===2*SECTOR,'Incomplete boot records.');
   const rows=[];
   for(const i of [0,1]) {
-    const row=sector(flash,metadata(i));
+    const row=sector(records,i*SECTOR);
     if(erased(row))continue;
     const seq=view(row).getUint32(0,true), state=view(row).getUint32(24,true);
     check(seq>0 && seq<0xffffffff && (seq-1)%2===i && state<=4 && equal(row,selection(seq,state)),
@@ -172,7 +182,7 @@ export async function inspect(flash, release) {
   check(migrateTable || equal(table,release.table),'Unsupported partition table.');
   if(migrateTable)check(erased(flash.subarray(SLOTS[0],META+2*SECTOR)),
     'The new app slots are in use. Restore the saved backup before retrying.');
-  const active=selected(flash);
+  const active=selected(flash.subarray(META,META+2*SECTOR));
   const app=await application(flash,active.at);
   let id=sector(flash,ID);
   if (legacy) {
