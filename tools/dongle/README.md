@@ -35,7 +35,7 @@ The first switch to this protocol requires a new receiver application and both h
 
 ## Build and check
 
-Run from the Git project root on the configured Mac. The generator stages the reviewed [main revision](https://github.com/realhen/cornix-lilygo/tree/2c9ab410af17e96a522015128d966f6064acdfdf) and applies this folder's extension in a new private build tree. It requires the pinned full Git history, local dependency cache, toolchains and verified bootloader described in [BUILD.md](../../BUILD.md). Set `CORNIX_BUILD_TOOLS` if the toolchain location differs. The commands never open USB.
+Run from the Git project root on the configured Mac. The generator stages the reviewed [main revision](https://github.com/realhen/esp32-rmk-dongle/tree/2c9ab410af17e96a522015128d966f6064acdfdf) and applies this folder's extension in a new private build tree. It requires the pinned full Git history, local dependency cache, toolchains and verified bootloader described in [BUILD.md](../../BUILD.md). Set `CORNIX_BUILD_TOOLS` if the toolchain location differs. The commands never open USB.
 
 ```sh
 owner="$HOME/esp32-rmk-owner"

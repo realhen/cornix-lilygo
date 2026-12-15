@@ -3,7 +3,7 @@ name = "cornix-lilygo-receiver"
 version = "0.2.0"
 authors = ["Haobo Gu <haobogu@outlook.com>"]
 description = "ESP32 RMK Dongle receiver for the LilyGO T-Dongle S3"
-repository = "https://github.com/realhen/cornix-lilygo"
+repository = "https://github.com/realhen/esp32-rmk-dongle"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 

@@ -29,7 +29,7 @@ Re-enter ROM mode as needed between commands. Stop if the two 16 MiB reads diffe
 The reference build uses macOS, a Bash shell, Python 3.13, Node 22, curl, patch, shasum, PlatformIO Core, Chrome, Rust stable, Arm GNU 14.3.Rel1 (`arm-none-eabi-gcc` and `arm-none-eabi-objcopy`), libclang, and [espup](https://github.com/esp-rs/espup) with Xtensa Rust 1.100.0.0 and `xtensa-esp-elf-objdump`. Use a virtual environment for the Python tools. Set `CHROME` to the Chrome executable if outside its default macOS location. The optional read-only Mac checks need hidapi.
 
 ```sh
-git clone https://github.com/realhen/cornix-lilygo.git esp32-rmk-dongle
+git clone https://github.com/realhen/esp32-rmk-dongle.git
 cd esp32-rmk-dongle
 python3 -m venv .venv
 source .venv/bin/activate
@@ -85,7 +85,7 @@ Wait for write verification. Unplug for five seconds and reinsert normally. Appr
 
 Connect the right half alone by USB, double-tap reset and verify its UF2 volume against your records. Copy only the personalized **cornix-right.uf2** to that drive. Wait for it to finish and reboot. Switch the half on and unplug its cable. On the running LilyGO, hold BOOT until **PAIRING** appears, then release and tap J. Verify **LINKED** and typing on battery. Repeat with **cornix-left.uf2** on the left half. Use a separate keyboard until both are working. If a drive ejects during a copy, verify what was installed before retrying.
 
-After both links work, test each side alone, then left Shift with right-hand letters. Cold-start all three devices. Check re-enrollment is unnecessary. Restore your compatible layout through Vial.rocks, export it again, and compare layers, macros and encoder settings. Close Vial before using the [configurator](https://realhen.github.io/cornix-lilygo/). Check both timing profiles and the first character typed after idle from each side.
+After both links work, test each side alone, then left Shift with right-hand letters. Cold-start all three devices. Check re-enrollment is unnecessary. Restore your compatible layout through Vial.rocks, export it again, and compare layers, macros and encoder settings. Close Vial before using the [configurator](https://realhen.github.io/esp32-rmk-dongle/). Check both timing profiles and the first character typed after idle from each side.
 
 ## Security and recovery
 

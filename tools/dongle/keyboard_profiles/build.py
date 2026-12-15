@@ -88,7 +88,7 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('model',nargs='?',choices=['cornix',*BOARDS])
     p.add_argument('--list',action='store_true')
-    p.add_argument('--source',type=Path,default=Path.cwd(),help='Public cornix-lilygo Git clone')
+    p.add_argument('--source',type=Path,default=Path.cwd(),help='Public esp32-rmk-dongle Git clone')
     p.add_argument('--out',type=Path,help='New private build directory outside Git')
     p.add_argument('--archive',type=Path,help='Optional pinned RMK tarball for offline preparation')
     p.add_argument('--rmk',type=Path,help='Import a compatible RMK keyboard.toml')

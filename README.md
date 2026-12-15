@@ -2,7 +2,7 @@
 
 Connect a split Bluetooth keyboard to a computer through one USB receiver. Each half has its own encrypted link to the dongle, so either half works independently. The dongle runs RMK, combines key presses across both halves and stores your Vial layout.
 
-**[Open the configurator](https://realhen.github.io/cornix-lilygo/)** · [Build for Cornix LP](BUILD.md) · [Explore keyboard profiles](tools/dongle/README.md) · [Edit your layout in Vial](https://vial.rocks/)
+**[Open the configurator](https://realhen.github.io/esp32-rmk-dongle/)** · [Build for Cornix LP](BUILD.md) · [Explore keyboard profiles](tools/dongle/README.md) · [Edit your layout in Vial](https://vial.rocks/)
 
 ![Six receiver display themes with battery readings and the sleep countdown](design/lilygo-colorways.png)
 
@@ -19,7 +19,7 @@ Check the exact PCB, controller and bootloader before building. Additional profi
 
 ## Connect an existing receiver
 
-Open the [configurator](https://realhen.github.io/cornix-lilygo/) in desktop Chrome or Edge. Close Vial.rocks, select **Connect via USB**, then choose **Cornix Receiver**. This is the USB name used by the firmware. The project name change requires no reflash.
+Open the [configurator](https://realhen.github.io/esp32-rmk-dongle/) in desktop Chrome or Edge. Close Vial.rocks, select **Connect via USB**, then choose **Cornix Receiver**. This is the USB name used by the firmware. The project name change requires no reflash.
 
 Wait for **Live · USB**. Choose a profile, select **Save to receiver** and wait for confirmation from both radios. Disconnect before opening Vial.rocks to remap keys, layers, encoders or macros. You can close the dashboard during normal use.
 

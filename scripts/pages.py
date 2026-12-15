@@ -5,8 +5,7 @@ import hashlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# Allow only the current and planned project routes during the repository rename.
-BASES = ("/esp32-rmk-dongle/", "/cornix-lilygo/")
+BASE = "/esp32-rmk-dongle/"
 
 
 def build():
@@ -16,7 +15,7 @@ def build():
     html = html[:a]+html[b:]
     html = html[:html.index("// Offline release preflight.")]+"</script></body></html>\n"
     html = html.replace("a secure local page", "the official HTTPS configurator or localhost")
-    paths = [base + page for base in BASES for page in ("", "index.html")]
+    paths = [BASE, BASE + "index.html"]
     local = "location.protocol==='file:'||"
     if html.count(local) != 1:
         raise ValueError("Expected one local WebHID origin check")

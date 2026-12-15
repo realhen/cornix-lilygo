@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-jn5KSbW+wOFm+tWIEuSQLr/VMx3jDZrNX1TY50LFl+U='; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-9waCcdcvgllwzZohlxB2zth9tbl7Ad2r3OtJ3Ouz2Cw='; base-uri 'none'; form-action 'none'; connect-src 'none'">
 <meta name="description" content="Connect your ESP32 RMK Dongle over USB to check each keyboard half, adjust Bluetooth timing and set the sleep timer.">
 <title>ESP32 RMK Dongle · Bluetooth configurator</title>
 <style>
@@ -181,7 +181,7 @@ const stages=['Offline','Radio linked','Securing','Discovery','Subscribed','Read
 const failures=['None','Security','Discovery','Subscription','Setup timeout','Initial sync','Link loss','Storage'];
 const filter={vendorId:0x4c4b,productId:0x4643,usagePage:0xff60,usage:0x61};
 const localPage=window.top===window && window.isSecureContext &&
-  ((location.origin==='https://realhen.github.io'&&['/esp32-rmk-dongle/', '/esp32-rmk-dongle/index.html', '/cornix-lilygo/', '/cornix-lilygo/index.html'].includes(location.pathname))||['localhost','127.0.0.1','[::1]'].includes(location.hostname));
+  ((location.origin==='https://realhen.github.io'&&['/esp32-rmk-dongle/', '/esp32-rmk-dongle/index.html'].includes(location.pathname))||['localhost','127.0.0.1','[::1]'].includes(location.hostname));
 function requireValue(ok,message){if(!ok)throw Error(message)}
 function set(id,value,style){const node=$(id);node.textContent=value;if(style!==undefined)node.className=style}
 function hex(n){return '0x'+n.toString(16).padStart(2,'0')}
