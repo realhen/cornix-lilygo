@@ -1,0 +1,200 @@
+--- a/rmk-macro/src/codegen/chip/chip_init.rs
++++ b/rmk-macro/src/codegen/chip/chip_init.rs
+@@ -237,5 +237,9 @@
+                     let connector = ::esp_radio::ble::controller::BleConnector::new(p.BT, ble_config).unwrap();
+                     let ble_controller: ::bt_hci::controller::ExternalController<_, 64> = ::bt_hci::controller::ExternalController::new(connector);
+-                    let ble_addr = #ble_addr;
++                    let mut web_flash = ::esp_storage::FlashStorage::new(p.FLASH).multicore_auto_park();
++                    let mut identity = [0u8; 104];
++                    ::embedded_storage::nor_flash::ReadNorFlash::read(&mut web_flash, 0xe7f000, &mut identity).unwrap();
++                    ::rmk::cornix_commissioning::identity::install(identity[..102].try_into().unwrap());
++                    let ble_addr = ::rmk::cornix_commissioning::identity::address();
+                 }
+             } else {
+--- a/rmk-macro/src/codegen/chip/flash.rs
++++ b/rmk-macro/src/codegen/chip/flash.rs
+@@ -136,5 +136,5 @@
+                     quote! {
+                         let storage_partition = ::rmk::storage::async_flash_wrapper(
+-                            crate::journal::install(::esp_storage::FlashStorage::new(p.FLASH).multicore_auto_park())
++                            crate::journal::install(web_flash)
+                         );
+                     }
+--- a/rmk/src/split/ble/central.rs
++++ b/rmk/src/split/ble/central.rs
+@@ -181,5 +181,6 @@
+     ended: &Channel<NoopRawMutex, usize, { crate::NUM_SPLIT_PERIPHERALS }>,
+ ) {
+-    use crate::cornix_commissioning::{HALVES, close, seconds_left};
++    use crate::cornix_commissioning::{identity, close, seconds_left};
++    let halves = identity::halves();
+     let mut linked = [false; 2];
+     let mut central = stack.central();
+@@ -208,5 +209,5 @@
+         }
+         let open = seconds_left() != 0;
+-        let targets: heapless::Vec<Address, 2> = HALVES
++        let targets: heapless::Vec<Address, 2> = halves
+             .iter()
+             .enumerate()
+@@ -230,5 +231,5 @@
+         match with_timeout(Duration::from_secs(2), connect(&mut central, &config)).await {
+             Ok(Ok(conn)) => {
+-                let Some(id) = HALVES
++                let Some(id) = halves
+                     .iter()
+                     .position(|addr| Address::random(*addr) == conn.peer_address())
+--- a/rmk/src/split/ble/peripheral.rs
++++ b/rmk/src/split/ble/peripheral.rs
+@@ -241,5 +241,5 @@
+     // First, read central address from storage
+     #[cfg(feature = "cornix_provisioned")]
+-    let mut central_addr = Some(crate::cornix_commissioning::RECEIVER);
++    let mut central_addr = Some(crate::cornix_commissioning::identity::address());
+     #[cfg(not(feature = "cornix_provisioned"))]
+     let mut central_addr = match crate::storage::read(crate::storage::schema::StorageKey::PeerAddress(0)).await {
+--- a/rmk/src/split/peripheral.rs
++++ b/rmk/src/split/peripheral.rs
+@@ -71,5 +71,5 @@
+         let mut resources: HostResources<DefaultPacketPool, 1, 0> = HostResources::new();
+         #[cfg(feature = "cornix_provisioned")]
+-        let address = crate::cornix_commissioning::HALVES[id];
++        let address = crate::cornix_commissioning::identity::own(id);
+         #[cfg(not(feature = "cornix_provisioned"))]
+         let address = _address;
+@@ -136,4 +136,10 @@
+                             trace!("Received central connection status: {:?}", status);
+                             update_status(|c| *c = status);
++                            #[cfg(feature = "cornix_provisioned")]
++                            {
++                                self.split_driver.write(&SplitMessage::CornixVersion(
++                                    crate::cornix_commissioning::identity::VERSION
++                                )).await.ok();
++                            }
+                             // Report cached battery status when the central synchronizes its state.
+                             self.split_driver
+--- a/rmk/src/split/mod.rs
++++ b/rmk/src/split/mod.rs
+@@ -107,4 +107,6 @@
+     #[cfg(feature = "cornix_provisioned")]
+     CornixPower([u8; 6]),
++    #[cfg(feature = "cornix_provisioned")]
++    CornixVersion([u8; 3]),
+ }
+
+--- a/rmk/src/split/driver.rs
++++ b/rmk/src/split/driver.rs
+@@ -212,4 +212,8 @@
+             SplitMessage::Pointing(e) => publish_event(e),
+             #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++            SplitMessage::CornixVersion(version) => {
++                crate::cornix_commissioning::identity::set_version(self.id, version);
++            }
++            #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+             SplitMessage::CornixPower(data) => {
+                 use crate::cornix_commissioning::{power::{Reading, CHARGING}, status};
+--- a/rmk/src/host/via/mod.rs
++++ b/rmk/src/host/via/mod.rs
+@@ -58,4 +58,8 @@
+         {
+             use crate::cornix_commissioning::display;
++            if &report.output_data[..6] == b"\x02\xf0CNV?" {
++                crate::cornix_commissioning::identity::report(&mut report.input_data);
++                return;
++            }
+             match &report.output_data[..6] {
+                 b"\x02\xf0CND?" => { display::snapshot(&mut report.input_data, 0); return; }
+--- a/rmk/src/cornix_commissioning.rs
++++ b/rmk/src/cornix_commissioning.rs
+@@ -42,4 +42,7 @@
+ pub mod display;
+
++#[path = "web_identity.rs"]
++pub mod identity;
++
+ #[cfg(feature = "split_usb_receiver")]
+ #[path = "cornix_timing.rs"]
+@@ -124,4 +127,5 @@
+
+     pub(crate) fn stop(id: usize, reason: u8) {
++        super::identity::set_version(id, [0; 3]);
+         let ready=input_ready() & (1<<id)!=0;
+         let pending=LINKS_TIMING.lock(|cell|cell.get()[id].phase==super::timing::Phase::Pending);
+--- a/rmk/src/split/ble/security.rs
++++ b/rmk/src/split/ble/security.rs
+@@ -5,5 +5,5 @@
+ use trouble_host::prelude::*;
+
+-use crate::cornix_commissioning::{HALVES, RECEIVER};
++use crate::cornix_commissioning::identity;
+
+ #[repr(C, align(4))]
+@@ -14,14 +14,7 @@
+
+ #[cfg(feature = "split_usb_receiver")]
+-static RECEIVER_SLOTS: [Slot; 2] = [
+-    Slot {
+-        marker: *b"CNX-LTK-RX0-V01!",
+-        record: [0; 36],
+-    },
+-    Slot {
+-        marker: *b"CNX-LTK-RX1-V01!",
+-        record: [0; 36],
+-    },
+-];
++fn receiver_slot(id: usize) -> Slot {
++    Slot { marker: [0; 16], record: identity::record(id) }
++}
+
+ #[cfg(not(feature = "split_usb_receiver"))]
+@@ -41,5 +34,5 @@
+         // bytes are patched offline, so a compile-time constant fold is wrong.
+         let record = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(self.record)) };
+-        if id >= HALVES.len() || record[..4] != [b'C', b'3', b'X', id as u8] {
++        if id >= 2 || record[..4] != [b'C', b'3', b'X', id as u8] {
+             return None;
+         }
+@@ -69,5 +62,5 @@
+ #[cfg(feature = "split_usb_receiver")]
+ pub(super) fn install_receiver<C: Controller, P: PacketPool>(stack: &Stack<'_, C, P>) -> u8 {
+-    let (Some(left), Some(right)) = (RECEIVER_SLOTS[0].read(0), RECEIVER_SLOTS[1].read(1)) else {
++    let (Some(left), Some(right)) = (receiver_slot(0).read(0), receiver_slot(1).read(1)) else {
+         return 0;
+     };
+@@ -79,5 +72,5 @@
+     }
+     for (id, key) in [left.key, right.key].into_iter().enumerate() {
+-        if stack.add_bond_information(bond(HALVES[id], key)).is_err() {
++        if stack.add_bond_information(bond(identity::halves()[id], key)).is_err() {
+             return 0;
+         }
+@@ -107,5 +100,5 @@
+         if !stack.with_bond_information(|b| b.is_empty())
+             || stack
+-                .add_bond_information(bond(RECEIVER, record.key))
++                .add_bond_information(bond(identity::address(), record.key))
+                 .is_err()
+         {
+@@ -154,5 +147,5 @@
+
+ pub(super) async fn secure_peripheral<P: PacketPool>(conn: &Connection<'_, P>) -> bool {
+-    let peer = Address::random(RECEIVER);
++    let peer = Address::random(identity::address());
+     conn.peer_address() == peer
+         && conn.is_bonded_peer()
+@@ -171,5 +164,5 @@
+ #[cfg(feature = "split_usb_receiver")]
+ pub(super) async fn enrolled(id: usize) -> bool {
+-    let Some(record) = RECEIVER_SLOTS.get(id).and_then(|s| s.read(id)) else {
++    let Some(record) = (id < 2).then(|| receiver_slot(id)).and_then(|s| s.read(id)) else {
+         return false;
+     };
+@@ -191,6 +184,6 @@
+     use bt_hci::cmd::le::LeEnableEncryption;
+
+-    let record = RECEIVER_SLOTS.get(id).and_then(|s| s.read(id)).ok_or(1u8)?;
+-    let peer = Address::random(HALVES[id]);
++    let record = (id < 2).then(|| receiver_slot(id)).and_then(|s| s.read(id)).ok_or(1u8)?;
++    let peer = Address::random(identity::halves()[id]);
+     if conn.peer_address() != peer
+         || conn.peer_identity() != peer.into()

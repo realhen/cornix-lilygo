@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-DFzAyQ9zy2ALGHrB3ok7CwDopSBoUKC/LcXbhdoV3WA='; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-w6gyBPY9P3FzWTGa6cfrFh5AyMJ4QGpEiPGXCiQ1MGw='; base-uri 'none'; form-action 'none'; connect-src 'none'">
 <meta name="description" content="Connect your ESP32 RMK Dongle over USB to check each keyboard half, adjust Bluetooth timing and set the sleep timer.">
 <title>ESP32 RMK Dongle · Bluetooth configurator</title>
 <style>
@@ -150,10 +150,11 @@ input::file-selector-button{font-size:13px;padding:7px 10px;margin-right:8px}
 </head>
 <body><main>
 <header><div class="brand"><h1><svg viewBox="0 0 44 22" aria-hidden="true"><path d="M0 3h5v5H0zm7-2h5v5H7zm7 1h5v5h-5zM0 10h5v5H0zm7-2h5v5H7zm7 1h5v5h-5zm2 7h5v5h-5zM39 3h5v5h-5zm-7-2h5v5h-5zm-7 1h5v5h-5zm14 8h5v5h-5zm-7-2h5v5h-5zm-7 1h5v5h-5zm-2 7h5v5h-5z"/></svg>ESP32 RMK Dongle</h1><span id="mode" class="muted">Disconnected</span></div>
-<div class="actions"><button id="export" disabled hidden>Save report</button><button class="primary" id="connect">Connect via USB</button></div>
+<div class="actions"><a href="./update/" style="color:var(--mint)">Firmware</a><button id="export" disabled hidden>Save report</button><button class="primary" id="connect">Connect via USB</button></div>
 </header>
 <p id="message" role="status" class="warn"></p>
 <div id="readings" hidden>
+<p id="firmware" class="small" hidden></p>
 <section id="settings" aria-label="Receiver settings">
 <div id="profiles" class="pad" hidden>
 <div class="row"><h2>Bluetooth profile</h2><span class="small" id="profileState"></span></div>
@@ -278,7 +279,7 @@ function modeMask(t,c){
 }
 
 function request(kind){
-  requireValue(['X','T','B','S','P','D','H'].includes(kind),'Unsupported read.');
+  requireValue(['X','T','B','S','P','D','H','V'].includes(kind),'Unsupported read.');
   const packet=new Uint8Array(32);
   packet.set([2,240,67,78,kind.charCodeAt(0),63]);
   return packet;
@@ -289,6 +290,11 @@ function decode(kind,v,expect=request(kind)){
   // Older RMK handlers echo unknown read subcommands unchanged.
   if(expect[0]===2&&kind!=='X'&&expect.every((b,i)=>u(i)===b))return null;
   requireValue(expect.subarray(0,5).every((b,i)=>u(i)===b)&&u(5)===49,'Wrong or stale CN'+kind+'1 reply.');
+  if(kind==='V'){
+    const result=[6,9,12].map(i=>[u(i),u(i+1),u(i+2)]);
+    requireValue(result[0].some(Boolean)&&Array.from({length:17},(_,i)=>u(i+15)).every(n=>!n),'Invalid firmware reply.');
+    return result.map(bytes=>bytes.some(Boolean)?bytes.join('.'):'—');
+  }
   if(kind==='D'){
     if(u(6)===3&&expect[0]===2)return false;
     requireValue(!u(6),['','Invalid palette.','Palette storage failed.','Display is starting.','Saved palette changed.'][u(6)]||'Palette error.');
@@ -961,6 +967,9 @@ function render(trial){
   current={trial,source:'live'};
   timerPanel(s);
   set('mode','Live · USB','good');
+  const fw=session.firmware;
+  $('firmware').hidden=!fw;
+  set('firmware',fw?['Receiver','Left','Right'].map((label,i)=>label+' '+fw[i]).join(' · '):'');
   set('versions',['CNX1',t?'CNT1':'',b?'CNB1':'',s.settings?'CNS1':'',s.power?'CNP1':''].filter(Boolean).join(' · '));
   set('uptime','Uptime '+duration(x.ms));
   const active=x.sub&x.link,waiting=x.link&~x.sub;
@@ -999,6 +1008,8 @@ function clearLive(mode){
   if(session)session.palette=null;
   current=null;editor=null;
   if(session){session.trial=null;session.draft=0;session.notice=''}
+  $('firmware').hidden=true;
+  set('firmware','');
   $('readings').hidden=true;
   $('profiles').hidden=$('export').hidden=true;
   $('export').disabled=$('resetTrial').disabled=$('save').disabled=chooser.disabled=true;
@@ -1084,6 +1095,10 @@ async function poll(s){
         const colors=await read(s,'D');
         if(!valid())return;
         s.displaySupported=colors!==null;
+        if(colors && s.firmware!==null){
+          s.firmware=await read(s,'V');
+          if(!valid())return;
+        }
         if(colors)updateColors(s,colors);
         else s.palette=null;
         if(s.palette?.download)await exportChunk(s,valid);

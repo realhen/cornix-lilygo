@@ -24,3 +24,7 @@ __pycache__/
 *.pyc
 .venv/
 .DS_Store
+
+# Browser development dependencies and private recovery files
+node_modules/
+*.lgobak

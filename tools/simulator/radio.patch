@@ -31,7 +31,7 @@
 +        notify_host_send_available();
 
          #[cfg(all(esp32, feature = "coex"))]
-@@ -450,2 +458,25 @@
+@@ -450,2 +458,30 @@
      super::dump_packet_info(packet);
  }
 +
@@ -48,6 +48,11 @@
 +            if POS >= 2 {
 +                let n = u16::from_le_bytes([BUF[0], BUF[1]]);
 +                assert!(n>0 && n<=1024);
++                // A zero-sized return frame credits one UART chunk. Avoid
++                // overrunning the emulated FIFO while flash writes stall HCI.
++                if POS % 56 == 0 || POS == 2+n as usize {
++                    for _ in 0..2 { core::ptr::write_volatile(0x60010000 as *mut u32, 0); }
++                }
 +                if POS == 2+n as usize {
 +                    POS=0;
 +                    notify_host_recv(addr_of_mut!(BUF).cast::<u8>().add(2),n);

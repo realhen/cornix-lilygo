@@ -1,0 +1,218 @@
+import {SIZE,check,equal,verifyRelease,inspect,verifyBoard,updatePlan,rollbackPlan,apply,halfImage} from './core.mjs';
+import {seal,openBackup} from './backup.mjs';
+import {flashHalf} from './drive.mjs';
+import {connect} from './serial.mjs';
+import manifest from './release.json';
+import app from './app.img';
+import table from './table.img';
+import left from './left.img';
+import right from './right.img';
+
+const $=id=>document.getElementById(id);
+let release,port,mac,flash,state,restoreFile,verified=false,busy=false,writing=false;
+function status(text,error=false) {
+  $('state').textContent=text;
+  $('state').classList.toggle('error',error);
+}
+function render() {
+  $('connect').hidden=!!port;
+  $('close').hidden=!port;
+  $('device').hidden=!flash;
+  $('normal').hidden=!state;
+  $('install').hidden=!!state?.current;
+  $('halves').hidden=!state?.current;
+  for(const el of document.querySelectorAll('button,input')) el.disabled=busy;
+  $('connect').disabled=busy||!release||!navigator.serial;
+  $('install').disabled=busy||!verified||state?.current;
+  $('restore').disabled=busy||!restoreFile;
+  $('progress').hidden=!busy;
+}
+async function disconnect() {
+  const old=port;
+  port=mac=state=flash=restoreFile=null;
+  verified=false;
+  $('pass').value=$('file').value=$('next').textContent='';
+  $('leftResult').textContent=$('rightResult').textContent='';
+  $('restorePanel').open=$('halves').open=false;
+  if(old) await old.close();
+}
+async function task(fn) {
+  if(busy)return;
+  busy=true;
+  $('progress').removeAttribute('value');
+  render();
+  try {await fn();}
+  catch(error) {
+    const recovery=writing;
+    if(recovery || !flash) await disconnect();
+    status(recovery?'Write interrupted or verification failed. Re-enter BOOT mode and recover using your saved backup.':
+      error.name==='NotFoundError'?'No port selected.':error.message,true);
+  } finally {busy=writing=false;render();}
+}
+function save(name,data) {
+  const url=URL.createObjectURL(new Blob([data],{type:'application/octet-stream'}));
+  const link=document.createElement('a');
+  link.href=url; link.download=name; link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+function describe() {
+  $('mac').textContent=mac;
+  $('mode').textContent=state?.current?'Up to date · v'+release.version:
+    state?.legacy?'One-time migration':state?'Update available':'Recovery only';
+  $('description').textContent=state?.legacy?
+    'Preserves pairing and layout. Adds private identity storage and battery history. Save and verify a backup first.':
+    state?.current?'You can save a backup or prepare matching half updates below.':
+    state?'Only the receiver application will change. Save and verify a backup first.':
+    'No installation is available. Recovery requires a valid backup from this same receiver.';
+  $('install').textContent=state?.legacy?'Migrate and install':'Install update';
+}
+function progress(label) {
+  status(label);
+  return fraction=>{$('progress').value=fraction;};
+}
+$('connect').onclick=()=>task(async()=>{
+  status('Checking chip and flash…');
+  port=await connect();
+  mac=await port.mac();
+  const first=await port.read(0,SIZE,progress('Reading receiver · pass 1 of 2'));
+  await verifyBoard(first);
+  const second=await port.read(0,SIZE,progress('Comparing backup · pass 2 of 2'));
+  check(equal(first,second) && mac===await port.mac(),'Flash reads differ. Reconnect and try again.');
+  flash=first;
+  try {
+    state=await inspect(flash,release);
+    status('Two full flash reads match. No changes made.');
+  } catch(error) {status(error.message,true);}
+  describe();
+});
+$('close').onclick=()=>task(async()=>{
+  await disconnect();
+  status('Disconnected. Unplug for five seconds and reconnect without BOOT.');
+});
+$('backup').onclick=()=>task(async()=>{
+  const data=await seal(flash,mac,$('pass').value);
+  save('LilyGO-'+new Date().toISOString().replace(/[:.]/g,'-')+'.lgobak',data);
+  $('next').textContent='Click Verify saved file and select the backup you just downloaded.';
+  status('Backup prepared. Check the downloaded copy before installation.');
+});
+$('pass').oninput=()=>{verified=false;restoreFile=null;render();};
+function choose(restore) {
+  const file=$('file');
+  file.value='';
+  file.onchange=()=>task(async()=>{
+    const selected=file.files[0];
+    if(!selected)return;
+    check(selected.size===SIZE+52,'Invalid backup size.');
+    const saved=await openBackup(new Uint8Array(await selected.arrayBuffer()),mac,$('pass').value);
+    if(restore) {
+      await rollbackPlan(flash,saved,release);
+      restoreFile=saved;
+      status('Recovery file verified. Restore firmware will replace the installed app.');
+    } else {
+      check(equal(saved,flash),'Select a fresh backup of this exact receiver state.');
+      verified=true;
+      $('next').textContent='Backup verified. Keep the receiver connected during installation.';
+      status('Ready to install v'+release.version+'.');
+    }
+  });
+  restoreFile=null;
+  verified=false;
+  render();
+  file.click();
+}
+$('verify').onclick=()=>choose(false);
+$('load').onclick=()=>choose(true);
+async function install(restore) {
+  const plan=restore?await rollbackPlan(flash,restoreFile,release):updatePlan(state,release);
+  check(restore?restoreFile:verified && plan.length,'Verify a backup first.');
+  if(!confirm((restore?'Restore the previous firmware':'Install v'+release.version)+' on '+mac+'? Keep USB connected.'))return;
+  check(equal(flash,await port.read(0,SIZE,progress('Rechecking receiver before writing…'))),
+    'Device contents changed. Disconnect and start again.');
+  $('progress').removeAttribute('value');
+  writing=true;
+  await apply(port,plan,mac,status);
+  for(const [at,bytes] of plan) flash.set(bytes,at);
+  const result=await port.read(0,SIZE,progress('Verifying firmware, settings and untouched regions…'));
+  // Erase padding at the end of the application belongs to the replaced app.
+  for (const [at,bytes] of plan) flash.fill(255,at+bytes.length,at+Math.ceil(bytes.length/4096)*4096);
+  check(equal(result,flash),'Readback does not match.');
+  writing=false;
+  if(restore) {
+    await disconnect();
+    status('Firmware restored and verified. Unplug for five seconds and reconnect without BOOT.');
+  } else {
+    state=await inspect(result,release);
+    check(state.current,'Unexpected installed version.');
+    verified=false;
+    flash=result;
+    $('pass').value=$('next').textContent='';
+    describe();
+    status('Verified. Update either half below, or unplug for five seconds and reconnect normally without BOOT.');
+  }
+}
+$('install').onclick=()=>task(()=>install(false));
+$('restore').onclick=()=>task(()=>install(true));
+function showDriveOptions() {
+  const enabled=typeof window.showDirectoryPicker==='function';
+  $('flashLeft').hidden=$('flashRight').hidden=!enabled;
+  if(!enabled)$('directHelp').textContent='This browser cannot write directly to a drive. Use the UF2 downloads below.';
+}
+showDriveOptions();
+
+async function writeHalf(name,side) {
+  const output=$(name+'Result');
+  function note(text,warn=false) {
+    output.textContent=text;
+    output.classList.toggle('warn',warn);
+  }
+  let selected=false;
+  try {
+    // Must run within the original click, before any async serial checks.
+    const dir=await window.showDirectoryPicker({mode:'readwrite',id:'cornix-half'});
+    selected=true;
+    note('Checking the drive and pairing record…');
+    const result=await flashHalf({
+      dir,release,id:state.id,side,
+      verifyReceiver:async()=>check(state.current && mac===await port.mac(),'Reconnect the updated receiver.'),
+      approve:drive=>confirm('Flash the '+name.toUpperCase()+' half with v'+release.version+' on “'+drive+'”? Confirm this is the mounted Cornix drive, not a backup folder.'),
+      started:()=>{writing=true;note('Writing firmware… Keep the half connected.');}
+    });
+    const messages={
+      verified:'Verified v'+release.version+' on this half. No write needed.',
+      cancelled:'Cancelled. No firmware was written.',
+      sent:'UF2 sent. Wait for ejection and check the version on the dashboard.',
+      uncertain:'The drive disconnected or the write failed. Check the dashboard version before retrying. If unchanged, use drag and drop.'
+    };
+    note(messages[result],result==='uncertain');
+  } catch(error) {
+    if(!selected && error.name==='AbortError')return note('Selection cancelled. No firmware was written.');
+    const message=error.name==='NotFoundError'?'Select the cornix drive containing INFO_UF2.TXT and CURRENT.UF2.':
+      error instanceof DOMException?'Cannot access this drive. Allow read and write access or use drag and drop.':error.message;
+    note(message,true);
+  } finally {
+    writing=false;
+  }
+}
+for (const [side,name] of ['left','right'].entries()) {
+  $(side?'flashRight':'flashLeft').onclick=()=>task(()=>writeHalf(name,side));
+  $(name).onclick=()=>task(async()=>{
+    check(state.current && mac===await port.mac(),'Reconnect the updated receiver.');
+    if(confirm('Save the private '+name.toUpperCase()+' file? Copy it only to the '+name+' Cornix drive.'))
+      save('cornix-'+name+'-v'+release.version+'.uf2',halfImage(release[name],state.id,side));
+  });
+}
+window.addEventListener('beforeunload',e=>{if(writing){e.preventDefault();e.returnValue=true;}});
+window.addEventListener('pagehide',()=>{if(!writing)void disconnect();});
+navigator.serial?.addEventListener('disconnect',event=>{
+  if(port?.device===event.target && !busy) $('close').click();
+});
+task(async()=>{
+  check(window.top===window && window.isSecureContext,'Open the updater in a secure top-level tab.');
+  check(location.origin==='https://realhen.github.io' && /^\/esp32-rmk-dongle\/update\/(index\.html)?$/.test(location.pathname) ||
+    ['localhost','127.0.0.1'].includes(location.hostname),'Open the official installer or localhost.');
+  release=await verifyRelease({app,table,left,right},manifest);
+  release.known=manifest.known;
+  $('latest').textContent='v'+manifest.version;
+  if(navigator.serial)status('Ready to connect.');
+  else status('Web Serial is unavailable. Use desktop Chrome or Edge with serial access enabled.',true);
+});

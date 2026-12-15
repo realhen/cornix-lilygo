@@ -87,7 +87,7 @@ impl Default for Recorder {
 impl Recorder {
     pub fn start(&mut self) {
         // An app-only upgrade with the old table must never write to unreserved flash.
-        let mut table = [0; 192];
+        let mut table = [0; 224];
         if Shared.capacity() < 0x1000000
             || Shared.read(0x8000, &mut table).is_err()
             || !history::allocated(&table)

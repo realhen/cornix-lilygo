@@ -80,6 +80,9 @@ def diagnostics(name="status"):
     version = int.from_bytes(vial[:4], "little")
     print("VIAL version", version)
     snapshots = {"vial": version}
+    versions = yield from request(b"\x02\xf0CNV?")
+    if versions[2:6] == b"CNV1":
+        snapshots["firmware"] = list(versions[6:15])
     for cmd in ("CNS", "CNB", "CNT", "CNX"):
         packet = yield from request(b"\x02\xf0" + cmd.encode() + b"?")
         assert packet[2:6] == (cmd + "1").encode()

@@ -10,6 +10,7 @@ BASE = "/esp32-rmk-dongle/"
 
 def build():
     html = (ROOT/"web/esp32-rmk-dongle.html").read_text()
+    html = html.replace('<button id="export"', '<a href="./update/" style="color:var(--mint)">Firmware</a><button id="export"')
     a = html.index('<details id="release"')
     b = html.index('</main>',a)
     html = html[:a]+html[b:]

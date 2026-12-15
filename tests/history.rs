@@ -113,6 +113,20 @@ fn table_guard() {
     b[108..116].copy_from_slice(b"battery\0");
     b[160..162].copy_from_slice(&[0xeb, 0xeb]);
     assert!(allocated(&b));
+    let mut web = [0; 224];
+    web[..96].copy_from_slice(&b[..96]);
+    web[128..].copy_from_slice(&b[96..]);
+    web[96..100].copy_from_slice(&[0xaa, 0x50, 1, 6]);
+    web[100..104].copy_from_slice(&(BASE - SECTOR).to_le_bytes());
+    web[104..108].copy_from_slice(&SECTOR.to_le_bytes());
+    web[108..117].copy_from_slice(b"identity\0");
+    assert!(allocated(&web));
+    assert!(!allocated(&web[..192]));
+    for pos in [96, 99, 100, 104, 108, 124, 132, 164, 192] {
+        let mut bad = web;
+        bad[pos] ^= 1;
+        assert!(!allocated(&bad));
+    }
     for pos in [68, 72, 99, 100, 104, 108, 124, 132, 160] {
         let mut bad = b;
         bad[pos] ^= 1;

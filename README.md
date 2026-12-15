@@ -2,9 +2,13 @@
 
 Connect a split Bluetooth keyboard to a computer through one USB receiver. Each half has its own encrypted link to the dongle, so either half works independently. The dongle runs RMK, combines key presses across both halves and stores your Vial layout.
 
-**[Open the configurator](https://realhen.github.io/esp32-rmk-dongle/)** · [Build for Cornix LP](BUILD.md) · [Explore keyboard profiles](tools/dongle/README.md) · [Edit your layout in Vial](https://vial.rocks/)
+**[Open the configurator](https://realhen.github.io/esp32-rmk-dongle/)** · [Update firmware](https://realhen.github.io/esp32-rmk-dongle/update/) · [Build for Cornix LP](BUILD.md) · [Explore keyboard profiles](tools/dongle/README.md) · [Edit your layout in Vial](https://vial.rocks/)
 
 ![Six receiver display themes with battery readings and the sleep countdown](design/lilygo-colorways.png)
+
+## Update an existing receiver
+
+The [browser installer](installer/README.md) supports the standard PR #9 power build and recognized browser releases. Use **Firmware** on the dashboard, hold BOOT during insertion and verify a password-protected backup before installing. The first migration moves the existing Bluetooth identity into a separate sector. Later updates leave it in place. You can flash either half from the browser by selecting its mounted Cornix boot drive. Locally personalized UF2 downloads remain available for drag and drop. This path has been tested in simulation and still needs hardware validation.
 
 ## Choose a build
 
@@ -67,7 +71,7 @@ Custom allows 15–30 ms awake, 15–200 ms asleep, 0–499 skips and 2–12 who
 
 ## Privacy and scope
 
-- The configurator uses WebHID to read status, battery, timing and aggregate input counts. It writes only timing and sleep settings after a save. It does not flash firmware, enroll halves, request key identities or send device data to a server. GitHub Pages serves the static site.
+- The configurator uses WebHID to read status, battery, timing and aggregate input counts. It saves timing, sleep and palette settings. The separate Web Serial installer can read flash, migrate pairing data locally and update firmware after confirmation. GitHub Pages serves the static site.
 - WebHID permission is associated with the **realhen.github.io** origin. Disconnect when finished and revoke the permission in browser settings if desired. For local use, download the repository and open [web/esp32-rmk-dongle.html](web/esp32-rmk-dongle.html) on disk. Only the offline version can check standard firmware releases. Use the matching configurator version to check older release manifests.
 - Keep generated firmware, pairing data, layouts and flash backups private. Each side has separate pre-provisioned material. This design depends on a trusted build and USB host. It cannot protect keys copied from readable firmware. [Security and recovery notes](BUILD.md#security-and-recovery)
 

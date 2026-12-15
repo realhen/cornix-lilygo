@@ -1,0 +1,39 @@
+"""Produce a public, address-free build tree. Run only in a clean release checkout."""
+import argparse
+from pathlib import Path
+import subprocess
+import tempfile
+import prepare
+
+ROOT = prepare.ROOT
+VERSION = (ROOT / "installer/VERSION").read_text().strip()
+
+
+def configure():
+    tree = prepare.TARGET
+    src = tree / "rmk/src"
+    module = src / "cornix_commissioning.rs"
+    lines = module.read_text().splitlines(keepends=True)
+    assert lines[1].startswith('pub const RECEIVER') and lines[5].strip() == '];'
+    module.write_text(lines[0]+''.join(lines[6:]))
+    board = prepare.BOARD
+    board.write_text(board.with_suffix('.toml.in').read_text().replace('@RECEIVER@', '[0,0,0,0,0,0]'))
+    version = list(map(int, VERSION.split('.')))
+    assert len(version) == 3 and bytes(version) != bytes(3)
+    (src/'web_identity.rs').write_text((ROOT/'reference/web_identity.rs').read_text()
+        + 'pub const VERSION: [u8; 3] = [' + ','.join(map(str,version)) + '];\n')
+    table = ROOT/'firmware/receiver/partitions.csv'
+    assert 'identity,' not in table.read_text()
+    table.write_text(table.read_text().replace('battery, data,',
+        'identity, data, undefined, 0xE7F000, 0x1000,\nbattery, data,'))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--archive', type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        prepare.prepare(Path(tmp).resolve(), args.archive)
+    subprocess.run(['patch','-p1','-f','-F0','-s'], cwd=prepare.TARGET, check=True,
+                   input=(ROOT/'reference/browser-release.patch').read_bytes())
+    configure()

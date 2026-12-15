@@ -1,5 +1,7 @@
 # Build ESP32 RMK Dongle for Cornix LP
 
+For an existing standard PR #9 power receiver, see the [browser migration and recovery guide](installer/README.md) before building. Do not mix browser and offline application images.
+
 This guide covers the standard Cornix LP firmware. For other board profiles and the five-second pairing reset, use the [experimental build guide](tools/dongle/README.md).
 
 This is an experimental firmware port. You need a spare input device, the standard LilyGO T-Dongle S3 (ESP32-S3, 16 MiB flash), and both compatible Cornix LP nRF52840 halves. Stock direct mode and the generic BLE passthrough bridge do not implement this protocol. Check the [board wiring](reference/lilygo-s3-board.toml), [half pin definitions](firmware/peripherals/keyboard.toml) and [memory map](firmware/peripherals/memory.x) first.

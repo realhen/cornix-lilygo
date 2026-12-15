@@ -14,3 +14,5 @@ This is an independent adaptation. The firmware manifests retain the original li
 | Xtensa LX runtime | [esp-rs/esp-hal](https://github.com/esp-rs/esp-hal/tree/160b10794227eb84805b8676fe188c1110801e9d/xtensa-lx-rt), xtensa-lx-rt 0.23.0 with the [contiguous reset assembly patch](reference/xtensa-reset.patch) | [Crate metadata](firmware/receiver/vendor/xtensa-lx-rt/Cargo.toml) · [Apache 2.0](licenses/Apache-2.0) |
 
 Cargo lockfiles pin additional dependencies. Nordic controller libraries and Espressif tools are fetched by the builder under their own terms. This repository distributes no personalized firmware or board flash backups.
+
+The separate [browser updater](installer/) bundles [Espressif esptool-js](https://github.com/espressif/esptool-js), [pako](https://github.com/nodeca/pako) and atob-lite. See the [distributed license texts](docs/update/LICENSES.txt) and [dependency lockfile](installer/package-lock.json).

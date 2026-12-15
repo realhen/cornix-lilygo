@@ -91,6 +91,12 @@ def check(out, case, log):
     expected = SEQUENCE + ([J, RELEASE, A, RELEASE] if case == "sleep" else [])
     require(load("keys") == expected, "Unexpected USB keyboard reports")
     require(arm["steps"] == len(expected), "Incomplete matrix sequence")
+    versions = load("status").get("firmware")
+    if versions is not None:
+        expected_versions = versions[:3] * 3
+        if (out.parents[1] / "legacy-halves").is_file():
+            expected_versions = versions[:3] + [0] * 6
+        require(any(versions[:3]) and versions == expected_versions, "Unexpected firmware versions")
     if case == "display":
         require(load("status")["display"]["first"], "Missing history readback")
         main = visible_pixels(out / "palette.png")

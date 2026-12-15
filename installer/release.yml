@@ -1,0 +1,50 @@
+# Opt-in repository workflow. Publish the artifacts reviewed on main, never private builds.
+name: LilyGO browser release
+on:
+  push:
+    tags: ['browser-v*']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify release tag
+        run: test "$GITHUB_REF_NAME" = "browser-v$(cat installer/VERSION)"
+      - run: bash tools/simulator/ci-setup.sh
+      - name: Build all three targets and simulate the browser edition
+        run: |
+          source "$RUNNER_TEMP/esp-env.sh"
+          bash tools/simulator/verify.sh --browser
+      - run: python3 scripts/package_browser.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reviewed
+          path: |
+            dist/browser/lilygo-updater-v*.zip
+            dist/browser/lilygo-updater-v*.sha256
+          if-no-files-found: error
+  publish:
+    runs-on: ubuntu-24.04
+    needs: validate
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: reviewed
+      - name: Publish the verified version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c *.sha256
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes *.zip *.sha256
