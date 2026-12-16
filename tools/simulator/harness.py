@@ -139,6 +139,11 @@ async def main():
         fallback = os.environ["CASE"] == "fallback"
         update = os.environ["CASE"] == "update"
         trial = fallback or update or os.environ["CASE"] == "trial"
+        persist = os.environ["CASE"] in ("persist","readback")
+        if persist:
+            saved = Path(os.environ["SAVED_FLASH"])
+            if os.environ["CASE"] == "persist":
+                shutil.copyfile("receiver.bin", saved)
         if update:
             # Stage the second slot with the same code that the browser runs.
             stage = await asyncio.create_subprocess_exec(
@@ -154,7 +159,7 @@ async def main():
             "--chip",
             "esp32s3",
             "--firmware",
-            *([str(out / "trial.bin"), "--save-state"] if trial else ["receiver.bin"]),
+            *([str(out / "trial.bin"), "--save-state"] if trial else [str(saved), "--save-state"] if persist else ["receiver.bin"]),
             "--elf",
             "receiver.elf",
             "--ble-hci",
@@ -204,17 +209,19 @@ async def main():
             else:
                 raise TimeoutError("USB or HCI startup failed")
             await asyncio.sleep(0.5)
-            button = await asyncio.create_subprocess_exec(
-                sys.executable,
-                "-u",
-                "upstream/tools/cosim-tcp.py",
-                str(usb),
-                "press",
-                "--pin",
-                "0",
-                "--ms",
-                "4200",
-            )
+            # Current browser builds enroll provisioned peers on first startup.
+            if not Path("standard/.upstream/catalog.json").exists():
+                button = await asyncio.create_subprocess_exec(
+                    sys.executable,
+                    "-u",
+                    "upstream/tools/cosim-tcp.py",
+                    str(usb),
+                    "press",
+                    "--pin",
+                    "0",
+                    "--ms",
+                    "4200",
+                )
             for i in range(int(float(os.getenv("DURATION", "12")) * 4) + 40):
                 if proc.returncode is not None:
                     break
@@ -222,20 +229,25 @@ async def main():
                     task.result()
                 if forwarder.done():
                     forwarder.result()
-                if any(p.returncode not in (0, None) for p in (host, panel, button)):
+                if any(p is not None and p.returncode not in (0, None) for p in (host, panel, button)):
                     raise RuntimeError("USB, LCD, or button process failed")
                 done = "awake.json" if os.getenv("SLEEP_TEST") else "status.json"
+                if os.environ["CASE"] == "matrix":
+                    done = "matrix.json"
                 if os.environ["CASE"] == "wrong-key":
                     done = "rejected"
                 if (out / done).exists():
                     await asyncio.sleep(1.4)
+                    if persist:
+                        await asyncio.wait_for(proc.wait(), 100)
                     if trial:
                         # Allow a clean emulator exit to flush the virtual SPI flash.
                         await asyncio.wait_for(proc.wait(), 100)
                         from rollback import confirmed
                         confirmed(out / "trial.bin", fallback, update)
                     if os.environ["CASE"] == "display":
-                        await asyncio.wait_for(button.wait(), 15)
+                        if button:
+                            await asyncio.wait_for(button.wait(), 15)
                         await asyncio.sleep(1)
                         for name in ("palette", "battery"):
                             shutil.copyfile(out / "panel.png", out / (name + ".png"))

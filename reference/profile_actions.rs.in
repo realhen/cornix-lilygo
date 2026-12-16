@@ -1,0 +1,80 @@
+// Each model has 10 * (90 keys + 4 encoder directions). Original keymap
+// storage and compiled defaults remain authoritative for the legacy board.
+use crate::config::via_keycode::{from_via_keycode, to_via_keycode};
+use core::cell::RefCell;
+use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use embassy_sync::blocking_mutex::Mutex;
+use rmk_types::action::{EncoderAction, KeyAction};
+
+include!("profile_data.rs");
+
+const SLOTS: usize = 940;
+const MODELS: usize = @MAX_ID@;
+static EDITS: Mutex<crate::RawMutex, RefCell<[[u16; SLOTS]; MODELS-1]>> =
+    Mutex::new(RefCell::new([[0; SLOTS]; MODELS-1]));
+// Pin the definition for a paginated read. Changing the connected keyboard
+// during a read must never splice two XZ streams or edit the wrong profile.
+static HOST: AtomicU8 = AtomicU8::new(0);
+
+fn active() -> u8 {
+    crate::split::model::selected()
+}
+
+pub(crate) fn identify() -> u8 {
+    let id = active();
+    HOST.store(id, Relaxed);
+    id
+}
+
+pub(crate) fn definition(fallback: &[u8]) -> &[u8] {
+    let bytes = data(HOST.load(Relaxed)).0;
+    if bytes.is_empty() { fallback } else { bytes }
+}
+
+pub(crate) fn storage_layer(layer: u8) -> Result<u8, ()> {
+    let model = active();
+    if layer >= 10 || model == 0 || model != HOST.load(Relaxed) { return Err(()); }
+    Ok((model - 1) * 16 + layer)
+}
+
+fn remember(model: u8, index: usize, action: KeyAction) {
+    if model < 2 || model as usize > MODELS || index >= SLOTS { return; }
+    let code = to_via_keycode(action);
+    // Zero means untouched. KC_NO is an explicit override.
+    EDITS.lock(|edits| edits.borrow_mut()[model as usize - 2][index] = code + 1);
+}
+
+fn read(model: u8, index: usize) -> KeyAction {
+    let Some(&default) = data(model).1.get(index) else { return KeyAction::No };
+    let edit = EDITS.lock(|edits| edits.borrow()[model as usize - 2][index]);
+    from_via_keycode(edit.checked_sub(1).unwrap_or(default))
+}
+
+pub(crate) fn key(index: usize, legacy: KeyAction) -> KeyAction {
+    let id = active();
+    if id <= 1 { legacy } else { read(id, index) }
+}
+
+pub(crate) fn set_key(layer: u8, row: u8, col: u8, action: KeyAction) -> bool {
+    if layer < 16 { return false; }
+    if layer % 16 < 10 && row < 10 && col < 9 {
+        remember(1 + layer/16, (layer%16) as usize*90 + row as usize*9 + col as usize, action);
+    }
+    true
+}
+
+pub(crate) fn encoder(index: usize, legacy: EncoderAction) -> EncoderAction {
+    let id = active();
+    if id <= 1 { return legacy; }
+    EncoderAction::new(read(id,900+2*index),read(id,901+2*index))
+}
+
+pub(crate) fn set_encoder(layer: u8, idx: u8, action: EncoderAction) -> bool {
+    if layer < 16 { return false; }
+    if layer % 16 < 10 && idx < 2 {
+        let offset = 900 + (layer%16) as usize * 4 + idx as usize * 2;
+        remember(1 + layer/16, offset, action.clockwise);
+        remember(1 + layer/16, offset+1, action.counter_clockwise);
+    }
+    true
+}

@@ -49,6 +49,7 @@ const fake=Object.assign(new EventTarget(),{
     const v=new DataView(packet.slice().buffer);
     if(kind==='V'){
       new Uint8Array(v.buffer).set([49,1,2,3,1,2,3,0,0,0],5);
+      new Uint8Array(v.buffer).set(new TextEncoder().encode('LILY58   '),15);
     }else if(kind==='D'&&deviceColors){
       const raw=new Uint8Array(v.buffer),data=colorBytes(deviceColors);
       raw.fill(0,5);raw[5]=49;raw.set(data,8);v.setUint16(22,crc16(data),true);
@@ -175,6 +176,7 @@ TEST = """<script>
     return {x,t,b,settings:{minutes:5,sleep:x.sleep,policy:2}};
   };
   check(localPage,'trusted local file');
+  check($('preset1').textContent==='Long sleep','neutral long sleep preset');
   check(document.title.startsWith('ESP32 RMK Dongle · ') &&
     document.querySelector('header h1').textContent.trim()==='ESP32 RMK Dongle','project name');
   await connect('legacy');
@@ -190,7 +192,7 @@ TEST = """<script>
   }
   deviceColors=palettes[0].slice();
   await connect('powerDisplay');
-  check($('firmware').textContent==='Receiver 1.2.3 · Left 1.2.3 · Right —','firmware versions');
+  check($('firmware').textContent==='LILY58 · Receiver 1.2.3 · Left 1.2.3 · Right —','firmware versions');
   check(!$('display').hidden&&$('saveColors').disabled&&$('colors').childElementCount===7,'display editor');
   check(document.documentElement.scrollWidth<=innerWidth,'palette fits viewport');
   const pixels=()=>$('lcd').getContext('2d').getImageData(0,0,160,80).data;
@@ -210,7 +212,7 @@ TEST = """<script>
     const rgb=pixels().filter((v,i)=>i%4!==3&&(i<64*160*4||Math.floor(i/4)%160<85));
     const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',rgb)),v=>v.toString(16).padStart(2,'0')).join('');
     check(digest===(graph?'192bf5ccba2ef8f4438ad94f8bec60e541864b2349bcd089184092df3f99f180':
-      '047e5b11b7af441a2517f579b9ad2c832c7544b7c2c11369272181b932f4c873'),'LCD simulator preview '+graph+' '+digest);
+      'd7bcf7cde7b9cbb1b979ff7a5c58b1de6661f3f4b1aa867b7384669f825f720d'),'LCD simulator preview '+graph+' '+digest);
   }
   showDisplay();
   const before=pixels().join();

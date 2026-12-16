@@ -51,7 +51,7 @@ def check(desc):
         halves.append((r,c,rows,cols,encoder_id))
         require(len(set(pins))==len(pins) and set(pins)<=set(PINS.values()),'Overlapping or unsupported nice!nano pins')
         require(side.get('battery',{})=={'battery_adc_pin':'vddh'},'Expected nice!nano v2 battery measurement')
-    require(next_encoder in (0,2),'Use matching paired encoders or omit both')
+    require(next_encoder != 1 or halves[0][-1] == 0,'Single encoder must be on the left')
     positions=[p for row in mapping for p in row]
     require(len(positions)>=2 and len(set(positions))==len(positions) and set(positions)<=usable,
             'Invalid, duplicated or unwired layout positions')
@@ -80,7 +80,7 @@ def make_layout(desc):
         for k in ('battery','matrix'):
             text.append('[split.peripheral.'+k+']')
             text.extend(f'{key} = {dump(value)}' for key,value in part[k].items())
-        if encoders:
+        if part.get('input_device', {}).get('encoder'):
             text.append('[[split.peripheral.input_device.encoder]]')
             text.extend(f'{k} = {dump(v)}' for k,v in part['input_device']['encoder'][0].items())
     text.extend(['[layout]',f'rows = {rows}',f'cols = {cols}','map = """'])
@@ -92,12 +92,12 @@ def make_layout(desc):
         start=(maxwidth-len(row))/2
         vial_rows.append(([{'x':start}] if start else [])+keys[:len(row)//2]+[{'x':1}]+keys[len(row)//2:])
     if encoders:
-        vial_rows.append([f'{i},{d}'+'\n'*9+'e' for i in (0,1) for d in (0,1)])
+        vial_rows.append([f'{i},{d}'+'\n'*9+'e' for i in range(sum(h[-1]!=255 for h in halves)) for d in (0,1)])
     text.extend(['"""','[keymap]','layers = 10'])
     for layer in layers:
         text.extend(['[[keymap.layer]]','keys = """',*layer,'"""'])
         if encoders:
-            text.append('encoders = [["AudioVolUp", "AudioVolDown"], ["MouseWheelDown", "MouseWheelUp"]]')
+            text.append('encoders = '+dump([['AudioVolUp','AudioVolDown'],['MouseWheelDown','MouseWheelUp']][:sum(h[-1]!=255 for h in halves)]))
     vial=dict(name=label,productId='0x4643',vendorId='0x4C4B',lighting='none',
               matrix=dict(rows=rows,cols=cols),layouts=dict(keymap=vial_rows))
     return '\n'.join(text)+'\n',vial,halves

@@ -8,18 +8,26 @@ from pathlib import Path
 
 from .controller import Board
 
-# Left A, left Shift + right Y, right J.
-KEYS = [
-    (0, 1, 1, 1),
-    (0, 1, 1, 0),
-    (0, 2, 0, 1),
-    (1, 0, 5, 1),
-    (1, 0, 5, 0),
-    (0, 2, 0, 0),
-    (1, 1, 4, 1),
-    (1, 1, 4, 0),
-]
-WAKE = [(1, 1, 4, 1), (1, 1, 4, 0), (0, 1, 1, 1), (0, 1, 1, 0)]
+# Physical A, Shift, Y and J contacts. These fixtures are independent of
+# the generated logical maps. Right contacts reflect the scan pin ordering.
+def contacts(model):
+    if model == "CORNIX LP":
+        return (1,1), (2,0), (0,5), (1,4)
+    if model == "LOTUS58":
+        return (2,1), (2,0), (1,0), (2,1)
+    if model == "JORNE":
+        return (1,1), (3,4), (0,0), (1,1)
+    if model in ("LILY58", "A LILY58", "IRIS", "SOFLE"):
+        return (2,1), (3,0), (1,0), (2,1)
+    if model == "HELIX":
+        return (2,1), (3,0), (1,1), (2,2)
+    if model == "KYRIA":
+        return (1,1), (2,0), (0,2), (1,3)
+    if model in ("CORNE", "A CORNE"):
+        return (1,1), (2,0), (0,0), (1,1)
+    if model in ("CORNE 5", "SWEEP"):
+        return (1,int(model=="CORNE 5")), (1,int(model=="CORNE 5")), (0,0), (1,1)
+    raise ValueError("Missing physical scan fixture for " + model)
 
 
 def status(c):
@@ -44,7 +52,17 @@ async def firmware_halves(link):
     out = Path(os.environ["RUN"])
     for cpu in cpus:
         cpu.connect(link)
-    sequence = KEYS
+    a, shift, y, j = contacts(os.environ["KEYBOARD"])
+    sequence = [(0,*a,1), (0,*a,0), (0,*shift,1), (1,*y,1),
+                (1,*y,0), (0,*shift,0), (1,*j,1), (1,*j,0)]
+    wake = sequence[-2:] + sequence[:2]
+    if os.environ["CASE"] == "layers":
+        assert os.environ["KEYBOARD"] == "LILY58"
+        # Physical thumb and letter switches, independent of profile generation.
+        lower, raise_key, space = (0,4,3), (1,4,2), (0,4,4)
+        sequence = []
+        for chord in [(lower,(1,1,0)), (raise_key,(0,1,1)), (lower,space,(1,1,0)), ((0,2,1),)]:
+            sequence += [(*pos,1) for pos in chord] + [(*pos,0) for pos in reversed(chord)]
     index = 0
     due = None
     try:
@@ -62,17 +80,24 @@ async def firmware_halves(link):
                 and (out / "asleep.json").exists()
                 and all(c.ctrl.sleeping for c in cpus)
             ):
-                sequence = KEYS + WAKE
+                sequence = sequence + wake
                 due = now + 550
+            if index == len(sequence) == 8 and (out / "remapped").exists():
+                switches = json.loads(os.environ["CONTACTS"])
+                (out / "contacts.json").write_text(json.dumps(switches))
+                sequence.extend((*point,down) for point in switches for down in (1,0))
+                due = now + 200
             held = index == 3 and os.environ["CASE"] == "hold" and not (out / "held.json").exists()
             if due and not held and index < len(sequence) and now >= due:
-                if index == 8:
+                if index == 8 and os.getenv("SLEEP_TEST"):
                     shutil.copyfile(out / "panel.png", out / "sleep.png")
                 side, r, c, down = sequence[index]
                 print("SWITCH", cpus[side].name, r, c, down, flush=True)
                 cpus[side].switch(r, c, down)
                 index += 1
-                due = now + 145
+                # Allow tap-hold resolution before the opposite hand types.
+                mod_tap = os.environ["KEYBOARD"] in ("SWEEP", "CORNE 5", "JORNE")
+                due = now + (420 if mod_tap and index in (2, 3) else 50 if index>8 and os.environ["CASE"]=="matrix" else 145)
             if (
                 os.environ["CASE"] == "wrong-key"
                 and cpus[0].ctrl.writes >= 4

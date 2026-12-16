@@ -1,4 +1,4 @@
-import {SIZE,check,equal,verifyRelease,inspect,verifyBoard,updatePlan,rollbackPlan,apply,halfImage} from './core.mjs';
+import {SIZE,check,equal,verifyRelease,inspect,verifyBoard,updatePlan,rollbackPlan,apply,sha} from './core.mjs';
 import {seal,openBackup} from './backup.mjs';
 import {flashHalf} from './drive.mjs';
 import {trackRead} from './progress.mjs';
@@ -9,6 +9,8 @@ import app from './app.img';
 import table from './table.img';
 import left from './left.img';
 import right from './right.img';
+import profiles from './profiles.img';
+import {keyboardImage} from './keyboard.mjs';
 
 const $=id=>document.getElementById(id);
 let quickSession=null,quickWrite=false;
@@ -28,6 +30,7 @@ function render() {
   $('install').hidden=!!state?.current;
   $('halves').hidden=!state?.current;
   for(const el of document.querySelectorAll('button,input')) el.disabled=busy;
+  $('board').disabled=busy;
   $('quickInstall').disabled=busy||!quickSession?.install;
   $('quick').disabled=$('connect').disabled=busy||!release||!navigator.serial;
   $('install').disabled=busy||!verified||state?.current;
@@ -38,6 +41,8 @@ async function disconnect() {
   const old=port;
   port=mac=state=flash=restoreFile=quickSession=null;
   quickWrite=false;
+  $('board').value='';
+  showDriveOptions();
   verified=false;
   $('pass').value=$('file').value=$('next').textContent='';
   $('leftResult').textContent=$('rightResult').textContent='';
@@ -76,7 +81,7 @@ function describe() {
     state?.legacy?'One-time migration':state?'Update available':'Recovery only';
   $('description').textContent=state?.trial?'Reconnect without BOOT and keep USB connected for 10 seconds. An unconfirmed trial rolls back on the next reset.':state?.legacy?
     'Adds identity storage, history and trial app slots. Keep power connected through the partition table update. Verify a backup first.':
-    state?.current?'If both halves already run v'+release.halfVersion+', no half update is needed.':
+    state?.current?'Choose your keyboard below to get matching half firmware.':
     state?.migrateTable?'Adds two app slots and retains the current receiver as fallback. Verify your backup first.':
     state?'Writes the inactive slot and changes the boot selection. Save and verify a backup first.':
     'No installation is available. Recovery requires a valid backup from this same receiver.';
@@ -227,13 +232,29 @@ async function install(restore) {
 $('install').onclick=()=>task(()=>install(false));
 $('restore').onclick=()=>task(()=>install(true));
 function showDriveOptions() {
-  const enabled=typeof window.showDirectoryPicker==='function';
+  const board=selectedBoard();
+  $('pair').hidden=!board;
+  $('leftResult').textContent=$('rightResult').textContent='';
+  const direct=board?.name==='cornix';
+  $('directHelp').hidden=!direct;
+  $('boardHelp').textContent=!board?'Choose the matching PCB and controller to generate private firmware for one pair.':
+    direct?'Cornix LP · nRF52840 · 50 keys':
+      board.label+' · '+board.keys+' keys · nice!nano v2 only. Verify the wiring and a no-SoftDevice bootloader with app start 0x1000. Download both UF2s and copy one per side. Never reuse this pair’s keys on another keyboard.';
+  const enabled=direct && typeof window.showDirectoryPicker==='function';
   $('flashLeft').hidden=$('flashRight').hidden=!enabled;
-  if(!enabled)$('directHelp').textContent='This browser cannot write directly to a drive. Use the UF2 downloads below.';
+  if(direct&&!enabled)$('directHelp').textContent='This browser cannot write directly to a drive. Use the UF2 downloads below.';
 }
+function selectedBoard(){
+  return manifest.keyboards.find(board=>board.name===$('board').value);
+}
+for(const board of manifest.keyboards) {
+  $('board').add(new Option(board.label+' · '+board.keys+' keys',board.name));
+}
+$('board').onchange=showDriveOptions;
 showDriveOptions();
 
 async function writeHalf(name,side) {
+  check(selectedBoard()?.name==='cornix','Direct writing requires a recognized Cornix drive.');
   const output=$(name+'Result');
   function note(text,warn=false) {
     output.textContent=text;
@@ -271,8 +292,10 @@ for (const [side,name] of ['left','right'].entries()) {
   $(side?'flashRight':'flashLeft').onclick=()=>task(()=>writeHalf(name,side));
   $(name).onclick=()=>task(async()=>{
     check(state.current && mac===await port.mac(),'Reconnect the updated receiver.');
-    if(confirm('Save the private '+name.toUpperCase()+' file? Copy it only to the '+name+' Cornix drive.'))
-      save('cornix-'+name+'-v'+release.halfVersion+'.uf2',halfImage(release[name],state.id,side));
+    const board=selectedBoard();
+    check(board,'Choose a keyboard.');
+    if(confirm('Save the private '+board.label+' '+name.toUpperCase()+' file? Confirm the PCB, bootloader and side match.'))
+      save(board.name+'-'+name+'-v'+release.halfVersion+'.uf2',await keyboardImage(release,profiles,board,state.id,side));
   });
 }
 window.addEventListener('beforeunload',e=>{if(writing){e.preventDefault();e.returnValue=true;}});
@@ -285,6 +308,8 @@ task(async()=>{
   check(location.origin==='https://realhen.github.io' && /^\/esp32-rmk-dongle\/update\/(index\.html)?$/.test(location.pathname) ||
     ['localhost','127.0.0.1'].includes(location.hostname),'Open the official installer or localhost.');
   release=await verifyRelease({app,table,left,right},manifest);
+  check(profiles.length===manifest.profiles.size && await sha(profiles)===manifest.profiles.sha256,
+    'Invalid keyboard profiles. Reload the updater.');
   release.known=manifest.known;
   $('halfVersion').textContent='v'+release.halfVersion;
   $('latest').textContent='v'+manifest.version;

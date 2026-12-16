@@ -1,0 +1,90 @@
+#[path = "../.upstream/rmk/rmk/src/split/model.rs"]
+mod model;
+
+#[test]
+fn keyboard_identity_follows_ready_halves() {
+    let models = model::Models::new();
+    let title = |ready| {
+        let mut header = *b"RMK USB            USB OK";
+        models.render(&mut header, ready);
+        assert_eq!(&header[19..], b"USB OK");
+        <[u8; 9]>::try_from(&header[..9]).unwrap()
+    };
+    assert_eq!(title(3), *b"RMK USB  ");
+    assert!(!models.accept(2, 4));
+    assert!(!models.accept(0, 255));
+    assert!(models.accept(1, 4));
+    assert_eq!(title(1), *b"RMK USB  ");
+    assert_eq!(title(2), *b"LILY58   ");
+    assert!(models.accept(0, 4));
+    assert_eq!(title(3), *b"LILY58   ");
+    models.clear(1);
+    assert_eq!(title(1), *b"LILY58   ");
+    assert!(!models.accept(1, 1));
+    assert_eq!(title(3), *b"RMK USB  ");
+    models.clear(0);
+    assert!(models.accept(1, 1));
+    assert_eq!(title(2), *b"CORNIX LP");
+    models.clear(1);
+    assert_eq!(title(0), *b"RMK USB  ");
+    select_only_matching_halves_and_label_their_layers();
+}
+
+#[test]
+fn every_wired_position_is_distinct_and_fits_the_shared_layout() {
+    for (id, count) in [@COUNTS@] {
+        let mut keys = std::collections::HashSet::new();
+        for side in 0..2 {
+            for row in 0..16 {
+                for col in 0..16 {
+                    if let Some((r, c)) = model::position(id, side, row, col) {
+                        assert!(r < 5 && c < 9);
+                        assert!(keys.insert((side,r,c)));
+                    }
+                }
+            }
+        }
+        assert_eq!(keys.len(), count);
+        assert_eq!(model::position(id, 2, 0, 0), None);
+    }
+    assert_eq!(model::position(255, 0, 0, 0), None);
+    assert_eq!(model::position(4, 0, 4, 0), None);
+    assert_eq!(model::position(4, 0, 0, 1), Some((0, 1)));
+    assert_eq!(model::position(4, 1, 1, 0), Some((1, 0)));
+}
+
+mod storage {
+    @STORAGE@
+}
+
+#[test]
+fn logical_positions_survive_storage_round_trip() {
+    let mut records = std::collections::HashSet::new();
+    for row in 0..10 {
+        for col in 0..9 {
+            let (r, c) = storage::stored(row, col);
+            assert!(records.insert((r,c)));
+            assert_eq!(storage::logical(r,c), Some((row,col)));
+        }
+    }
+    assert_eq!(records.iter().filter(|(row,_)| *row < 128).count(), 50);
+    assert_eq!(storage::logical(1,1), Some((2,1))); // A
+    assert_eq!(storage::logical(4,5), Some((6,0))); // Y
+}
+
+fn select_only_matching_halves_and_label_their_layers() {
+    // Single global model selection, matching production. Do not depend on
+    // another test's connected model.
+    let links = model::Models::new();
+    assert!(links.accept(0,4));
+    assert!(!links.accept(1,5));
+    assert_eq!(model::selected(),4);
+    let mut line = *b"L2                       ";
+    model::footer(&mut line);
+    assert_eq!(&line[..8],b"L2 RAISE");
+    links.clear(1);
+    links.clear(0);
+    assert!(links.accept(1,13));
+    model::footer(&mut line);
+    assert_eq!(&line[..10],b"L2 LEFT   ");
+}

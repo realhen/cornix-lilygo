@@ -1,10 +1,12 @@
 # Three-device firmware simulation
 
-Run this before flashing a change to the standard Cornix LP firmware. No keyboard, USB device, Bluetooth adapter or owner credentials are needed. The simulator uses local sockets and dynamically translated ARM instructions.
+Use the virtual receiver and both virtual halves before flashing a firmware change. No keyboard, USB device, Bluetooth adapter or owner credentials are needed. The simulator uses local sockets and dynamically translated ARM instructions.
 
 Use `bash tools/simulator/verify.sh --browser` with Node 22 to build the public receiver, provision disposable identity bytes and run both locally generated UF2s. The simulator also checks version reports. Rebuild existing labs before running the new harness. The UART bridge now waits for a receive credit after each chunk to avoid dropping bytes while the simulated CPU is writing flash.
 
-## Run all five scenarios
+Browser verification exercises Cornix LP and Lily58 with an identical receiver ELF. The Lily58 check includes layers, remapping, sleep and wake. Run `ALL_KEYBOARDS=1 bash tools/simulator/verify.sh --browser` to add the other eleven typing fixtures and a full contact scan per board. Each uses the target matrix, simulated switch contacts and ADC samples, checks the USB model report, compares title pixels and validates the full Vial definition and eight keyboard reports. Physical wiring, charger behavior and RF performance still require real boards.
+
+## Run the scenarios
 
 Start in the repository root with the [firmware toolchain](../../BUILD.md#toolchain) installed and the espup environment sourced. Use Python 3.13 in a virtual environment. The installer knows the Espressif 1.5.0 archives for Apple Silicon and Linux x86-64 and ARM64. The reference run used Apple Silicon.
 
@@ -18,6 +20,9 @@ The command snapshots the current contents of Git-tracked files, including edits
 | Scenario | What must happen |
 | --- | --- |
 | `typing` | Both halves enroll using disposable keys. Left A, left Shift with right Y and right J produce eight exact USB keyboard reports including releases. Vial v6 returns the full matching keymap definition. ADC conversion, link status and the display match the reference. |
+| `matrix` | Assign a different HID usage to every switch over Vial in disposable flash. Drive each physical matrix contact and compare the ordered USB presses and releases. The contact order comes from the halves, independently of the Vial definition. |
+| `persist` | In an isolated Lily58 lab change A to B and disable one encoder direction. Save emulator flash, restart all three devices and verify typing and both bindings over USB. |
+| `layers` | On Lily58, hold Lower, Raise and Lower with Space. Verify F7, 1, F6 and a plain A, then edit and restore a key and an encoder direction. |
 | `display` | Write and verify a custom palette over simulated USB, reject invalid and stale edits, read a checksummed voltage record and tap BOOT twice. Compare the captured status and battery screens with the reviewed pixels. |
 | `wrong-key` | A one-bit error introduced in the right controller's long-term key reply causes a MIC failure before GATT setup. The left half still synchronizes. |
 | `hold` | Left Shift stays down across a one-minute idle timer. After 62 emulated seconds the receiver must still be active. Right Y must include Shift. The release sequence must match. |

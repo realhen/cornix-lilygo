@@ -6,7 +6,7 @@ import struct
 from bumble import hci, ll
 from bumble.controller import Controller, LegacyAdvertiser
 
-from .chip import CPU, GPIO, GPIOTE
+from .chip import CPU, GPIO, GPIOTE, pin as gpio
 
 # LE and standard HCI opcodes with exact command payload lengths.
 COMMANDS = {
@@ -105,7 +105,7 @@ class Board(CPU):
                 self.log("ATT to dongle", hex(packet[8]), "size", len(packet))
                 if packet[8] == 0x1B:
                     self.notifications += 1
-                    if packet[11] == 0:
+                    if packet[11] in (0, 12):  # Key, ProfileKey
                         self.key_events += 1
                     self.log("notification type", packet[11], "length", len(packet[11:]))
             self.ctrl.on_packet(b"\x02" + packet)
@@ -141,7 +141,8 @@ class Board(CPU):
             self.keys.discard((r, c))
         value = self.inputs()
         pending = False
-        for pin in (self.rows[r], self.cols[c]):
+        contacts = (gpio(self.direct[r][c]),) if self.direct else (self.rows[r], self.cols[c])
+        for pin in contacts:
             bank, bit = divmod(pin, 32)
             sense = (self.r(GPIO + 0x200 + 0x300 * bank + 4 * bit) >> 16) & 3
             if sense == 2 + (1 - (value >> pin & 1)):

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-58KrNBTjtRUmDCLrme5T19BlWKA0VzY2VZO6GP9R1mA='; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-R7ODb5J2VSkvanjqWSsOc7JbjqaybUe5KlE700s6Ks8='; base-uri 'none'; form-action 'none'; connect-src 'none'">
 <meta name="description" content="Connect your ESP32 RMK Dongle over USB to check each keyboard half, adjust Bluetooth timing and set the sleep timer.">
 <title>ESP32 RMK Dongle · Bluetooth configurator</title>
 <style>
@@ -160,7 +160,7 @@ input::file-selector-button{font-size:13px;padding:7px 10px;margin-right:8px}
 <div class="row"><h2>Bluetooth profile</h2><span class="small" id="profileState"></span></div>
 <div class="modes" role="group" aria-label="Choose a Bluetooth profile">
 <button id="preset0" type="button">Recommended</button>
-<button id="preset1" type="button">Factory-style</button>
+<button id="preset1" type="button">Long sleep</button>
 <button id="preset2" type="button">Custom</button>
 </div>
 <div id="editTiming" hidden>
@@ -225,7 +225,7 @@ function requireValue(ok,message){if(!ok)throw Error(message)}
 function set(id,value,style){const node=$(id);node.textContent=value;if(style!==undefined)node.className=style}
 function hex(n){return '0x'+n.toString(16).padStart(2,'0')}
 function duration(ms){return Math.floor(ms/60000)+'m '+Math.floor(ms/1000%60)+'s'}
-const titles=['Recommended','Factory-style','Custom'];
+const titles=['Recommended','Long sleep','Custom'];
 function defaultConfig(){
   return {mode:0,timers:[5,30,5],custom:[[15,49,3],[15,49,3]]};
 }
@@ -293,8 +293,13 @@ function decode(kind,v,expect=request(kind)){
   requireValue(expect.subarray(0,5).every((b,i)=>u(i)===b)&&u(5)===49,'Wrong or stale CN'+kind+'1 reply.');
   if(kind==='V'){
     const result=[6,9,12].map(i=>[u(i),u(i+1),u(i+2)]);
-    requireValue(result[0].some(Boolean)&&Array.from({length:17},(_,i)=>u(i+15)).every(n=>!n),'Invalid firmware reply.');
-    return result.map(bytes=>bytes.some(Boolean)?bytes.join('.'):'—');
+    const title=Array.from({length:9},(_,i)=>u(i+15));
+    const model=title.some(Boolean)?String.fromCharCode(...title).trimEnd():'';
+    requireValue(result[0].some(Boolean)&&(!title.some(Boolean)||/^[A-Z0-9 ][A-Z0-9 ]{0,8}$/.test(model))&&
+      Array.from({length:8},(_,i)=>u(i+24)).every(n=>!n),'Invalid firmware reply.');
+    const versions=result.map(bytes=>bytes.some(Boolean)?bytes.join('.'):'—');
+    versions.model=model;
+    return versions;
   }
   if(kind==='D'){
     if(u(6)===3&&expect[0]===2)return false;
@@ -477,12 +482,14 @@ function renderLink({x,t,b,settings,power},i){
   lowBattery[i]=visible&&level<(lowBattery[i]?25:20);
   let supply='';
   if(fresh){
-    const mode=sample.usb?(sample.charging?'Charging':'USB · no charge signal'):
+    const model=session?.firmware?.model;
+    const chargePin=model&&model!=='RMK USB'&&model!=='CORNIX LP'?false:true;
+    const mode=sample.usb&&!chargePin?'USB power':sample.usb?(sample.charging?'Charging':'USB · no charge signal'):
       sample.charging?'Check USB signal':'Battery';
     supply='<div class="supply"><span class="'+(sample.charging&&!sample.usb?'warn':'good')+'">'+mode+
       '</span><span class="mono">'+sample.raw+' mV</span></div>';
     fields.push(['Filtered voltage',sample.filtered+' mV'],['USB power',sample.usb?'Detected':'Absent'],
-      ['Charge pin',sample.charging?'Active':'Inactive'],['Report age',sample.age+' s']);
+      ['Charge pin',!chargePin?'Unavailable':sample.charging?'Active':'Inactive'],['Report age',sample.age+' s']);
   }else if(sample)supply='<div class="warn">Battery report stale</div>';
   if(health){
     fields.push(['Ready link losses',health.drops]);
@@ -745,7 +752,7 @@ function previewDisplay(p,s){
   }
   rect(0,0,160,80,0);
   const graph=p.graph, x=s.x;
-  label(graph?7:8,graph?5:6,graph?'BATTERY':'CORNIX LP',4);
+  label(graph?7:8,graph?5:6,graph?'BATTERY':(session?.firmware?.model||'RMK USB'),4);
   label(graph?104:117,graph?5:6,graph?'5M / DOT':'USB OK',3);
   rect(graph?7:8,graph?16:17,graph?146:144,1,6);
   for(let i=0;i<2;i++){
@@ -1016,7 +1023,7 @@ function render(trial){
   set('mode','Live · USB','good');
   const fw=session.firmware;
   $('firmware').hidden=!fw;
-  set('firmware',fw?['Receiver','Left','Right'].map((label,i)=>label+' '+fw[i]).join(' · '):'');
+  set('firmware',fw?(fw.model?fw.model+' · ':'')+['Receiver','Left','Right'].map((label,i)=>label+' '+fw[i]).join(' · '):'');
   set('versions',['CNX1',t?'CNT1':'',b?'CNB1':'',s.settings?'CNS1':'',s.power?'CNP1':''].filter(Boolean).join(' · '));
   set('uptime','Uptime '+duration(x.ms));
   const active=x.sub&x.link,waiting=x.link&~x.sub;

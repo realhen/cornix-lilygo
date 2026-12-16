@@ -2,24 +2,24 @@
 
 Connect a split Bluetooth keyboard to a computer through one USB receiver. Each half has its own encrypted link to the dongle, so either half works independently. The dongle runs RMK, combines key presses across both halves and stores your Vial layout.
 
-**[Open the configurator](https://realhen.github.io/esp32-rmk-dongle/)** · [Update firmware](https://realhen.github.io/esp32-rmk-dongle/update/) · [Build for Cornix LP](BUILD.md) · [Explore keyboard profiles](tools/dongle/README.md) · [Edit your layout in Vial](https://vial.rocks/)
+**[Open the configurator](https://realhen.github.io/esp32-rmk-dongle/)** · [Update firmware](https://realhen.github.io/esp32-rmk-dongle/update/) · [Set up a keyboard](installer/README.md#new-keyboard-and-receiver) · [Explore keyboard profiles](tools/dongle/README.md) · [Edit your layout in Vial](https://vial.rocks/)
 
 ![Six receiver display themes with battery readings and the sleep countdown](design/lilygo-colorways.png)
 
-## Update an existing receiver
+## Choose a keyboard
 
-The [browser installer](installer/README.md) supports the standard PR #9 power build and recognized browser releases. Open **Firmware** and hold BOOT during insertion. Use **Full backup & update** for migration, recovery or half updates. After the receiver confirms its first two-slot boot (v1.1.0 or later), **Quick update** keeps the previous app as a fallback and skips creating a new backup. The first migration moves the existing Bluetooth identity into a separate sector. Later updates leave it in place. You can flash either half from the browser by selecting its mounted Cornix boot drive. Locally personalized UF2 downloads remain available for drag and drop. This path has been tested in simulation and still needs hardware validation.
+The [current release](installer/README.md) uses **one receiver firmware** for the 16 MiB LilyGO T-Dongle S3. Choose the PCB and controller when generating the two half files. Each side tells the receiver its model over the encrypted link. The receiver selects the keymap, encoder bindings, display title and [Vial layout](tools/dongle/keyboard_profiles/DEFAULTS.md) for that model. No keyboard selection is needed on the dongle.
 
-## Choose a build
+| Controller | Profiles |
+|---|---|
+| Cornix LP onboard nRF52840 | Cornix LP |
+| nice!nano v2 with matching [shield wiring](tools/dongle/keyboard_profiles/SOURCES.md) | Lily58, Corne 42 and 36, Sofle, Iris, Kyria, Aurora Corne, Aurora Lily58, Jorne, Helix, Lotus58 and Sweep |
 
-Both builds target the **LilyGO T-Dongle S3** with an ESP32-S3, 160×80 display and 16 MiB of flash. Both require matching firmware on the keyboard halves.
+Check the exact matrix, diode direction, bootloader and memory map. A keyboard name alone cannot identify the electronics. Stock ZMK, Bluetooth HID and unrelated RMK halves cannot join. One receiver identity is for one pair at a time.
 
-| Build | Keyboard hardware | Pairing |
-|---|---|---|
-| [Standard](BUILD.md) | Cornix LP with nRF52840 controllers | Hold BOOT for three seconds to enroll the provisioned halves. |
-| [Experimental](tools/dongle/README.md) | 13 profiles including Cornix LP, Corne, Lily58 and Sofle | Remembers one keyboard. Hold BOOT for five seconds to clear it and enroll a replacement. |
-
-Check the exact PCB, controller and bootloader before building. Additional profiles have been tested offline. Stock Bluetooth keyboard firmware cannot join the dongle.
+- **First setup** — [Generate a private set](installer/README.md#new-keyboard-and-receiver) for your keyboard. Each new set has independent credentials.
+- **Existing browser receiver** — Update the receiver first. Use **Full backup & update** to migrate, recover or get personalized half files. **Quick update** is available for receiver-only upgrades after the first confirmed two-slot boot. Existing Cornix halves can keep typing. A new profile requires both matching half files.
+- **Older developer builds** — The [legacy Cornix build](BUILD.md) and [pinned owner-seed experiment](tools/dongle/README.md) have separate preparation and provisioning paths. Their images are not interchangeable with the current browser build.
 
 ## Connect an existing receiver
 
@@ -27,19 +27,19 @@ Open the [configurator](https://realhen.github.io/esp32-rmk-dongle/) in desktop 
 
 If your receiver has an earlier USB name, download the [previous offline configurator](https://github.com/realhen/esp32-rmk-dongle/blob/7b052699aa327381708cb366877dc49eab934c7f/web/esp32-rmk-dongle.html) with **Download raw file** and open it locally. Existing keyboards can keep typing. To use the new configurator, [update the receiver application](BUILD.md#security-and-recovery) with the original device credentials. Stay on the same pairing protocol.
 
-Wait for **Live · USB**. Choose a profile, select **Save to receiver** and wait for confirmation from both radios. Disconnect before opening Vial.rocks to remap keys, layers, encoders or macros. You can close the dashboard during normal use.
+Wait for **Live · USB**. Choose a profile, select **Save to receiver** and wait for confirmation from both radios. Wait for the keyboard name on the dongle, then disconnect the dashboard and open Vial.rocks. Reconnect Vial after changing models. The physical layout and saved key and encoder overrides follow the model. Macros and global behavior settings are shared. You can close the dashboard during normal use.
 
 The dashboard stays blank until it receives a live USB reading. Disconnecting clears the readings and hides the controls. Earlier firmware may support monitoring or the timer alone.
 
-## Cornix LP battery and link status
+## Battery and link status
 
-With the [matched standard firmware](BUILD.md#updating-an-existing-standard-cornix-set), each half reports USB power and its charge pin separately. **CHARGE** means both signals are active. **USB** means power is present with no active charge signal. It does not establish a full battery. **CHECK** means the charge pin is active without detected USB power.
+The nice!nano profiles use VDDH and USB supply detection. Charging status is unavailable without a board-specific charge signal. Cornix LP reports USB power and its charge pin separately. **CHARGE** means both signals are active. **USB** means power is present with no active charge signal. It does not establish a full battery. **CHECK** means the charge pin is active without detected USB power.
 
 The dashboard shows measured voltage, filtered voltage, sample age and the last loss of an input-ready connection per half. A timing change near a disconnect can help diagnose it, but cannot establish the cause. Percentages are estimates. The warning starts below 20% and clears at 25%. Readings expire after 95 seconds or on disconnect.
 
 ## Display and BOOT button
 
-The [experimental receiver](tools/dongle/README.md#keyboard-name-on-the-display) shows the connected model in the upper left. Pair a compatible Lily58 and the title changes to **LILY58**. The standard Cornix LP build keeps its fixed title.
+The connected model appears in the upper left of the status screen and in the dashboard preview. A single ready half is sufficient. With neither half connected, unknown identity or conflicting models, the title is **RMK USB**. The model remains visible during connected sleep. Earlier receivers without title reporting use a neutral dashboard preview.
 
 On the standard receiver, **tap BOOT** to switch between Status and Battery. Every boot opens Status. A long hold still shows the pairing prompt. The experimental build uses a separate pinned revision and retains its earlier controls.
 
@@ -64,14 +64,14 @@ When updating a standard encrypted set, keep the original private addresses and 
 | Profile | Active interval / skips / timeout | Sleep interval / skips / timeout | Default timer |
 |---|---|---|---|
 | **Recommended** | 15 ms / 49 / 3 s | Same as active | 5 min |
-| **Factory-style** | 15 ms / 30 / 10 s | 200 ms / 25 / 11 s | 30 min |
+| **Long sleep** | 15 ms / 30 / 10 s | 200 ms / 25 / 11 s | 30 min |
 | **Custom** | Starts at Recommended | Optional separate timing | 5 min |
 
 **Custom → Quick wake** drafts 15 ms / 49 / 3 s active and 50 ms / 19 / 11 s asleep. The custom timer stays unchanged. Save explicitly to apply it. Compared with 99 sleep skips, the longest quiet gap drops from five seconds to one. More frequent check-ins can increase idle drain. Neither setting guarantees a particular first-key latency.
 
 A skip lets a quiet half miss a scheduled check-in. With Recommended, each half has an opportunity every 15 ms and can leave up to 750 ms between quiet check-ins. A pending key can use an earlier opportunity. The five-minute timer changes the screen footer to **SLEEP** and suppresses normal LED alerts. Bluetooth keeps the same schedule, avoiding a speed change on wake.
 
-Factory-style adapts the Cornix LP v1.12 split policy. Its 200 ms sleep interval can delay a first key. The stock split uses 7.5 ms awake, but the ESP32-S3 controller rejected updates back to that interval with two links connected. This preset uses the first stock host request of 15 ms instead. Both halves still use the dongle.
+Long sleep adapts the Cornix LP v1.12 split policy. Its 200 ms sleep interval can delay a first key. The stock split uses 7.5 ms awake, but the ESP32-S3 controller rejected updates back to that interval with two links connected. This preset uses the first stock host request of 15 ms instead. Both halves still use the dongle.
 
 Custom allows 15–30 ms awake, 15–200 ms asleep, 0–499 skips and 2–12 whole seconds of supervision timeout. Both the UI and receiver enforce the limits, including a 5.2 s maximum planned gap and a timeout strictly greater than twice the gap. Each profile remembers its own 1–60 minute timer. Saved custom timing survives switching presets. A longer timeout can delay releasing a held key after a lost connection.
 
@@ -89,6 +89,6 @@ On the prototype, the earlier encrypted build passed independent typing on batte
 
 - [Receiver](firmware/receiver) and [keyboard halves](firmware/peripherals) contain the board configurations, hardware drivers and entry points.
 - [Pinned patches](reference) implement split links, enrollment, security, USB recovery, timing, sleep and settings. [Build preparation](scripts/prepare.py) applies them to a verified RMK archive.
-- [Three-device simulator](tools/simulator/README.md) runs both Cornix UF2 applications with the ESP32-S3 simulation build before flashing. It checks typing, a rejected key, a long modifier hold, sleep and wake, the display and Vial.
+- [Three-device simulator](tools/simulator/README.md) runs the paired UF2 applications with the ESP32-S3 simulation build before flashing. It checks typing, a rejected key, a long modifier hold, sleep and wake, the display and Vial.
 - [Host tests](tests) exercise the display, held keys, USB recovery, timing and storage. [Dashboard tests](web/browser_test.py) simulate both sides and WebHID.
 - [Third-party notices](NOTICE.md) credit the Cornix Prospector project, RMK, LilyGO, Embassy, Trouble and the Xtensa runtime. This community project is unaffiliated with the hardware manufacturers.

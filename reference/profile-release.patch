@@ -1,0 +1,123 @@
+--- a/rmk/src/split/mod.rs
++++ b/rmk/src/split/mod.rs
+@@ -9,6 +9,7 @@
+ #[cfg(feature = "_ble")]
+ pub mod ble;
+ pub mod central;
++pub mod model;
+ #[cfg(feature = "dfu_split")]
+ pub(crate) mod dfu;
+ /// Common abstraction layer of split driver
+@@ -108,6 +109,10 @@
+     CornixPower([u8; 6]),
+     #[cfg(feature = "cornix_provisioned")]
+     CornixVersion([u8; 3]),
++    #[cfg(feature = "cornix_provisioned")]
++    ProfileKey(KeyboardEvent, u8),
++    #[cfg(feature = "cornix_provisioned")]
++    ProfileVersion([u8; 3], u8),
+ }
+
+ // -----------------------------------------------------------------------
+--- a/rmk/src/split/peripheral.rs
++++ b/rmk/src/split/peripheral.rs
+@@ -122,7 +122,7 @@
+         loop {
+             let read_message_to_send = async {
+                 crate::select_biased_with_feature! {
+-                    e = key_sub.next_message_pure().fuse() => SplitMessage::Key(e),
++                    e = key_sub.next_message_pure().fuse() => SplitMessage::ProfileKey(e, crate::cornix_commissioning::identity::MODEL_ID),
+                     e = pointing_sub.next_message_pure().fuse() => SplitMessage::Pointing(e),
+                     e = battery_sub.next_event().fuse() => battery_message(e),
+                 }
+@@ -137,8 +137,9 @@
+                             update_status(|c| *c = status);
+                             #[cfg(feature = "cornix_provisioned")]
+                             {
+-                                self.split_driver.write(&SplitMessage::CornixVersion(
+-                                    crate::cornix_commissioning::identity::VERSION
++                                self.split_driver.write(&SplitMessage::ProfileVersion(
++                                    crate::cornix_commissioning::identity::VERSION,
++                                    crate::cornix_commissioning::identity::MODEL_ID,
+                                 )).await.ok();
+                             }
+                             // Report cached battery status when the central synchronizes its state.
+--- a/rmk/src/split/ble/central.rs
++++ b/rmk/src/split/ble/central.rs
+@@ -196,6 +196,11 @@
+         if super::security::enrolled(id).await {
+             bench::ENROLLED.fetch_or(1 << id, BENCH_ORDER);
+         }
++    }
++    // A fresh receiver already knows the two provisioned addresses and keys.
++    // A missing link on an enrolled set never reopens the window.
++    if bench::ENROLLED.load(BENCH_ORDER) == 0 {
++        crate::cornix_commissioning::open();
+     }
+     loop {
+         while let Ok(id) = ended.try_receive() {
+@@ -898,7 +903,7 @@
+         })?;
+
+         // Key events from the peripheral count as activity for sleep management
+-        if matches!(message, SplitMessage::Key(_) | SplitMessage::Pointing(_)) {
++        if matches!(message, SplitMessage::Key(_) | SplitMessage::ProfileKey(..) | SplitMessage::Pointing(_)) {
+             #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+             bench::RX.fetch_add(1, BENCH_ORDER);
+             #[cfg(not(all(feature = "cornix_provisioned", feature = "split_usb_receiver")))]
+--- a/rmk/src/split/driver.rs
++++ b/rmk/src/split/driver.rs
+@@ -184,17 +184,23 @@
+
+     /// Process a single message from the peripheral.
+     async fn process_peripheral_message(&self, split_message: SplitMessage) {
++        // Original releases used the first profile and sent no model ID.
++        // New key frames carry their own ID even if the initial status is delayed.
++        let (split_message, model) = match split_message {
++            SplitMessage::ProfileKey(key, id) => (SplitMessage::Key(key), id),
++            other => (other, 1),
++        };
+         match split_message {
+             SplitMessage::Key(e) => {
++                if !super::model::MODELS.accept(self.id, model) && e.pressed { return; }
+                 let input = match e.source {
+                     KeyboardEventSource::Key(p) => {
+-                        if p.row >= self.matrix_config.rows || p.col >= self.matrix_config.cols {
+-                            error!("Invalid peripheral row/col: {} {}", p.row, p.col);
++                        let Some((row, col)) = super::model::position(model, self.id, p.row, p.col) else {
+                             return;
+-                        }
++                        };
+                         KeyboardEvent::key(
+-                            p.row + self.matrix_config.row_offset,
+-                            p.col + self.matrix_config.col_offset,
++                            row + self.matrix_config.row_offset,
++                            col + self.matrix_config.col_offset,
+                             e.pressed,
+                         )
+                     }
+@@ -211,7 +217,14 @@
+             // Non-key events are drop-on-full to keep the split read loop responsive.
+             SplitMessage::Pointing(e) => publish_event(e),
+             #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
++            SplitMessage::ProfileVersion(version, model) => {
++                if super::model::MODELS.accept(self.id, model) {
++                    crate::cornix_commissioning::identity::set_version(self.id, version);
++                }
++            }
++            #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+             SplitMessage::CornixVersion(version) => {
++                super::model::MODELS.accept(self.id, 1);
+                 crate::cornix_commissioning::identity::set_version(self.id, version);
+             }
+             #[cfg(all(feature = "cornix_provisioned", feature = "split_usb_receiver"))]
+--- a/rmk/src/cornix_commissioning.rs
++++ b/rmk/src/cornix_commissioning.rs
+@@ -122,6 +122,7 @@
+
+     pub(crate) fn stop(id: usize, reason: u8) {
+         super::identity::set_version(id, [0; 3]);
++        crate::split::model::MODELS.clear(id);
+         let ready=input_ready() & (1<<id)!=0;
+         let pending=LINKS_TIMING.lock(|cell|cell.get()[id].phase==super::timing::Phase::Pending);
+         health(id, |h| h.stop(now(),ready,crate::state::current_sleep_state(),pending));

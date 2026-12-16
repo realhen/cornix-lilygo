@@ -59,6 +59,9 @@ mod receiver {
         data.fill(0);
         data[..6].copy_from_slice(b"\x02\xf0CNV1");
         data[6..9].copy_from_slice(&super::VERSION);
+        let mut header = [b' '; 25];
+        crate::split::model::MODELS.render(&mut header, super::super::status::input_ready());
+        data[15..24].copy_from_slice(&header[..9]);
         VERSIONS.lock(|cell| {
             for (id, v) in cell.get().iter().enumerate() {
                 if super::super::status::input_ready() & (1 << id) != 0 {
@@ -93,3 +96,5 @@ mod peripheral {
 
 #[cfg(not(feature = "split_usb_receiver"))]
 pub use peripheral::*;
+
+include!("profile_id.rs");

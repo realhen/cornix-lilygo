@@ -1,0 +1,45 @@
+impl Models {
+    pub(crate) fn accept(&self, side: usize, id: u8) -> bool {
+        if side >= 2 || label(id) == NEUTRAL { return false; }
+        let own = self.0[side].load(Ordering::Relaxed);
+        if own != 0 && own != id { return false; }
+        self.report(side, id);
+        let peer = self.0[1-side].load(Ordering::Relaxed);
+        if peer != 0 && peer != id { return false; }
+        SELECTED.store(id, Ordering::Relaxed);
+        true
+    }
+}
+
+pub(crate) fn position(model:u8, side:usize, row:u8, col:u8) -> Option<(u8,u8)> {
+    let index = match (model,side) {
+@MAPS@
+        _ => return None,
+    };
+    (index < 45u8).then_some((index/9, index%9))
+}
+
+// Keep the last synchronized model while the links reconnect, including
+// through synthetic releases. A mismatch cannot change the active map.
+static SELECTED: AtomicU8 = AtomicU8::new(0);
+
+pub fn selected() -> u8 {
+    SELECTED.load(Ordering::Relaxed)
+}
+
+pub fn footer(line: &mut [u8; 25]) {
+    let id = selected();
+    if id <= 1 || line[0] != b'L' { return; }
+    let name: &[u8] = match (id,line[1]) {
+        (7,b'1') => b"FN",
+        (13,b'1') => b"RIGHT",
+        (13,b'2') => b"LEFT",
+        (_,b'1') => b"LOWER",
+        (_,b'2') => b"RAISE",
+        (_,b'3') => b"ADJUST",
+        (_,b'4') => b"UTIL",
+        _ => return,
+    };
+    line[3..10].fill(b' ');
+    line[3..3+name.len()].copy_from_slice(name);
+}

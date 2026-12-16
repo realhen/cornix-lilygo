@@ -44,3 +44,6 @@ if __name__ == '__main__':
     subprocess.run(['patch','-p1','-f','-F0','-s'], cwd=prepare.TARGET, check=True,
                    input=(ROOT/'reference/browser-release.patch').read_bytes())
     configure()
+    import profiles
+    profiles.receiver()
+    profiles.half('cornix')
